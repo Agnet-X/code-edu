@@ -1,0 +1,179 @@
+{
+  "entities": {
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Platform settings and instructor profile",
+      "type": "object",
+      "properties": {
+        "platform_name": { "type": "string" },
+        "platform_subtitle": { "type": "string" },
+        "instructor_name": { "type": "string" },
+        "instructor_title": { "type": "string" },
+        "instructor_bio": { "type": "string" },
+        "instructor_avatar": { "type": "string" },
+        "contact_email": { "type": "string" },
+        "contact_phone": { "type": "string" },
+        "theme_color": { "type": "string" },
+        "maintenance_mode": { "type": "boolean" },
+        "allow_registrations": { "type": "boolean" },
+        "privacy_policy_text": { "type": "string" },
+        "gemini_api_key": { "type": "string" }
+      }
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Registered student account record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "student_id": { "type": "string" },
+        "full_name": { "type": "string" },
+        "phone": { "type": "string" },
+        "parent_phone": { "type": "string" },
+        "email": { "type": "string" },
+        "status": { "type": "string" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["id", "student_id", "full_name", "phone", "parent_phone", "status", "created_at"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Educational course or programming track",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "slug": { "type": "string" },
+        "description": { "type": "string" },
+        "order_index": { "type": "number" },
+        "is_published": { "type": "boolean" },
+        "created_at": { "type": "string" }
+      },
+      "required": ["id", "title", "slug", "description", "order_index", "is_published", "created_at"]
+    },
+    "Module": {
+      "title": "Module",
+      "description": "Course chapter or unit",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "course_id": { "type": "string" },
+        "title": { "type": "string" },
+        "order_index": { "type": "number" }
+      },
+      "required": ["id", "course_id", "title", "order_index"]
+    },
+    "Lesson": {
+      "title": "Lesson",
+      "description": "Educational lesson with video and content",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "course_id": { "type": "string" },
+        "module_id": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "content": { "type": "string" },
+        "video_url": { "type": "string" },
+        "order_index": { "type": "number" },
+        "is_published": { "type": "boolean" }
+      },
+      "required": ["id", "course_id", "module_id", "title", "order_index", "is_published"]
+    },
+    "Resource": {
+      "title": "Resource",
+      "description": "Attached book, pdf, or reference document",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "course_id": { "type": "string" },
+        "lesson_id": { "type": "string" },
+        "title": { "type": "string" },
+        "type": { "type": "string" },
+        "file_url": { "type": "string" }
+      },
+      "required": ["id", "title", "type", "file_url"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "Assessment exam or quiz",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "time_limit_minutes": { "type": "number" },
+        "passing_score": { "type": "number" },
+        "total_points": { "type": "number" },
+        "is_published": { "type": "boolean" }
+      },
+      "required": ["id", "title", "passing_score", "total_points", "is_published"]
+    },
+    "Question": {
+      "title": "Question",
+      "description": "Question within an exam",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "exam_id": { "type": "string" },
+        "type": { "type": "string" },
+        "question_text": { "type": "string" },
+        "points": { "type": "number" },
+        "order_index": { "type": "number" }
+      },
+      "required": ["id", "exam_id", "type", "question_text", "points", "order_index"]
+    },
+    "ExamAttempt": {
+      "title": "ExamAttempt",
+      "description": "Student attempt for an exam",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "exam_id": { "type": "string" },
+        "student_id": { "type": "string" },
+        "status": { "type": "string" },
+        "total_score": { "type": "number" },
+        "passed": { "type": "boolean" }
+      },
+      "required": ["id", "exam_id", "student_id", "status"]
+    }
+  },
+  "firestore": {
+    "/settings/config": {
+      "schema": "PlatformSettings",
+      "description": "Platform global configuration"
+    },
+    "/students/{studentId}": {
+      "schema": "Student",
+      "description": "Registered students collection"
+    },
+    "/courses/{courseId}": {
+      "schema": "Course",
+      "description": "Published courses"
+    },
+    "/modules/{moduleId}": {
+      "schema": "Module",
+      "description": "Course modules"
+    },
+    "/lessons/{lessonId}": {
+      "schema": "Lesson",
+      "description": "Course lessons and explanations"
+    },
+    "/resources/{resourceId}": {
+      "schema": "Resource",
+      "description": "Downloadable books and PDF attachments"
+    },
+    "/exams/{examId}": {
+      "schema": "Exam",
+      "description": "Exams collection"
+    },
+    "/questions/{questionId}": {
+      "schema": "Question",
+      "description": "Exam questions"
+    },
+    "/exam_attempts/{attemptId}": {
+      "schema": "ExamAttempt",
+      "description": "Student exam attempts"
+    }
+  }
+}

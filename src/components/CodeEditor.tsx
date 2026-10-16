@@ -1,0 +1,427 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { api } from '../services/api.ts';
+import { useAuth } from '../context/AuthContext.tsx';
+import { usePlatform } from '../context/PlatformContext.tsx';
+import {
+  Play,
+  Copy,
+  RotateCcw,
+  Save,
+  Terminal as TerminalIcon,
+  Check,
+  Maximize2,
+  Minimize2,
+  Clock,
+  Sparkles,
+  AlertTriangle,
+  FileCode2
+} from 'lucide-react';
+
+interface CodeEditorProps {
+  initialCode?: string;
+  initialLanguage?: string;
+  height?: string;
+  onCodeChange?: (code: string) => void;
+  allowSaveDraft?: boolean;
+}
+
+const STARTER_TEMPLATES: Record<string, string> = {
+  python: `# حل مسألة بلغة بايثون 3
+def solve():
+    name = input("ما اسمك؟ ") if False else "طالب كود إديو"
+    print(f"أهلاً بك يا {name} في بيئة بايثون المتقدمة!")
+    
+    # حساب مجموع الأرقام من 1 إلى 10
+    total = sum(range(1, 11))
+    print(f"مجموع الأعداد من 1 إلى 10 هو: {total}")
+
+solve()
+`,
+  javascript: `// تنفيذ كود بلغة جافاسكريبت (Node.js)
+function main() {
+  const language = "JavaScript";
+  console.log(\`مرحباً بك في تشغيل كود \${language} على الخادم!\`);
+  
+  const numbers = [10, 20, 30, 40, 50];
+  const doubled = numbers.map(n => n * 2);
+  console.log("المصفوفة المضاعفة:", doubled);
+}
+
+main();
+`,
+  typescript: `// تشغيل كود بلغة TypeScript
+interface Student {
+  name: string;
+  score: number;
+  passed: boolean;
+}
+
+const student: Student = {
+  name: "أحمد",
+  score: 95,
+  passed: true
+};
+
+console.log(\`الطالب: \${student.name} - النتيجة: \${student.score}%\`);
+`,
+  cpp: `// كود بلغة ++C (C++17 / GCC)
+#include <iostream>
+#include <vector>
+#include <numeric>
+
+using namespace std;
+
+int main() {
+    cout << "مرحباً بك في بيئة C++ التنافسية!" << endl;
+    
+    vector<int> v = {1, 2, 3, 4, 5};
+    int sum = accumulate(v.begin(), v.end(), 0);
+    
+    cout << "مجموع عناصر المصفوفة = " << sum << endl;
+    return 0;
+}
+`,
+  php: `<?php
+// تنفيذ كود بلغة PHP
+echo "مرحباً بك في بيئة PHP التعليمية!\n";
+$arr = ["بايثون", "++C", "جافاسكريبت", "PHP"];
+echo "لغات البرمجة المتاحة: " . implode(" - ", $arr) . "\n";
+?>`
+};
+
+export const CodeEditor: React.FC<CodeEditorProps> = ({
+  initialCode,
+  initialLanguage = 'python',
+  height = 'h-[500px]',
+  onCodeChange,
+  allowSaveDraft = true
+}) => {
+  const [language, setLanguage] = useState(initialLanguage);
+  const [code, setCode] = useState(initialCode || STARTER_TEMPLATES[initialLanguage] || STARTER_TEMPLATES.python);
+  const [stdin, setStdin] = useState('');
+  const [showStdin, setShowStdin] = useState(false);
+  const [output, setOutput] = useState('');
+  const [errorOutput, setErrorOutput] = useState('');
+  const [isRunning, setIsRunning] = useState(false);
+  const [executionStats, setExecutionStats] = useState<{ timeMs: number; status: string; exitCode: number | null } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [draftTitle, setDraftTitle] = useState('كود تدريبي');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lineNumbersRef = useRef<HTMLDivElement>(null);
+  const { role } = useAuth();
+  const { toast } = usePlatform();
+
+  useEffect(() => {
+    if (initialCode) {
+      setCode(initialCode);
+    }
+  }, [initialCode]);
+
+  const handleLanguageChange = (newLang: string) => {
+    setLanguage(newLang);
+    const template = STARTER_TEMPLATES[newLang] || '';
+    setCode(template);
+    if (onCodeChange) onCodeChange(template);
+  };
+
+  const handleCodeChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const val = e.target.value;
+    setCode(val);
+    if (onCodeChange) onCodeChange(val);
+  };
+
+  // Sync scrolling of line numbers with textarea
+  const handleScroll = () => {
+    if (textareaRef.current && lineNumbersRef.current) {
+      lineNumbersRef.current.scrollTop = textareaRef.current.scrollTop;
+    }
+  };
+
+  // Handle Tab key inside textarea
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const start = e.currentTarget.selectionStart;
+      const end = e.currentTarget.selectionEnd;
+      const newCode = code.substring(0, start) + '    ' + code.substring(end);
+      setCode(newCode);
+      if (onCodeChange) onCodeChange(newCode);
+      setTimeout(() => {
+        if (textareaRef.current) {
+          textareaRef.current.selectionStart = textareaRef.current.selectionEnd = start + 4;
+        }
+      }, 0);
+    }
+  };
+
+  const lines = code.split('\n');
+
+  const handleRun = async () => {
+    setIsRunning(true);
+    setOutput('');
+    setErrorOutput('');
+    setExecutionStats(null);
+
+    const res = await api.executeCode(language, code, stdin);
+    setIsRunning(false);
+
+    if (res.success && res.data) {
+      setOutput(res.data.stdout || '');
+      setErrorOutput(res.data.stderr || '');
+      setExecutionStats({
+        timeMs: res.data.executionTimeMs,
+        status: res.data.status,
+        exitCode: res.data.exitCode
+      });
+    } else {
+      setErrorOutput(res.error || 'فشل في تشغيل الكود');
+    }
+  };
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(code);
+    setCopied(true);
+    toast('تم نسخ الكود إلى الحافظة', 'success');
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleReset = () => {
+    const defaultTemplate = STARTER_TEMPLATES[language] || '';
+    setCode(defaultTemplate);
+    if (onCodeChange) onCodeChange(defaultTemplate);
+    setOutput('');
+    setErrorOutput('');
+    setExecutionStats(null);
+    toast('تمت استعادة الكود الافتراضي', 'info');
+  };
+
+  const handleSaveDraft = async () => {
+    if (!role) {
+      toast('يرجى تسجيل الدخول لحفظ المسودات', 'error');
+      return;
+    }
+    const res = await api.saveCodeDraft(draftTitle, language, code);
+    if (res.success) {
+      toast('تم حفظ مسودة الكود بنجاح في حسابك', 'success');
+    } else {
+      toast(res.error || 'فشل حفظ المسودة', 'error');
+    }
+  };
+
+  return (
+    <div
+      className={`flex flex-col bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl transition-all ${
+        isFullscreen ? 'fixed inset-4 z-50 h-[calc(100vh-2rem)]' : height
+      }`}
+    >
+      {/* Editor Header Toolbar */}
+      <div className="flex flex-wrap items-center justify-between px-4 py-2.5 bg-slate-950 border-b border-slate-800 gap-2">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-full bg-rose-500/80"></span>
+            <span className="w-3 h-3 rounded-full bg-amber-500/80"></span>
+            <span className="w-3 h-3 rounded-full bg-emerald-500/80"></span>
+          </div>
+
+          <div className="h-4 w-px bg-slate-800"></div>
+
+          {/* Language Selector */}
+          <div className="flex items-center gap-2">
+            <FileCode2 className="w-4 h-4 text-indigo-400" />
+            <select
+              value={language}
+              onChange={(e) => handleLanguageChange(e.target.value)}
+              className="bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-indigo-500 font-mono"
+            >
+              <option value="python">Python 3 (بايثون)</option>
+              <option value="cpp">C++ 17 (سي بلس بلس)</option>
+              <option value="javascript">JavaScript (Node.js)</option>
+              <option value="typescript">TypeScript</option>
+              <option value="php">PHP 8</option>
+            </select>
+          </div>
+
+          {allowSaveDraft && (
+            <input
+              type="text"
+              value={draftTitle}
+              onChange={(e) => setDraftTitle(e.target.value)}
+              placeholder="اسم المشروع..."
+              className="hidden sm:block bg-slate-900/60 border border-slate-800 text-slate-300 text-xs rounded-lg px-2.5 py-1 w-32 focus:outline-none focus:border-indigo-500"
+            />
+          )}
+        </div>
+
+        {/* Action Buttons */}
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowStdin(!showStdin)}
+            className={`px-2.5 py-1.5 text-xs rounded-lg border transition-colors flex items-center gap-1.5 ${
+              showStdin
+                ? 'bg-indigo-950 border-indigo-500/50 text-indigo-300'
+                : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
+            }`}
+            title="إدخال قياسي للبرنامج (Standard Input)"
+          >
+            <span>المدخلات (Stdin)</span>
+          </button>
+
+          <button
+            onClick={handleCopy}
+            className="p-1.5 text-slate-400 hover:text-white rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700"
+            title="نسخ الكود"
+          >
+            {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+          </button>
+
+          <button
+            onClick={handleReset}
+            className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700"
+            title="إعادة تعيين الكود"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+
+          {allowSaveDraft && (
+            <button
+              onClick={handleSaveDraft}
+              className="p-1.5 text-slate-400 hover:text-indigo-400 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700"
+              title="حفظ مسودة في حسابك"
+            >
+              <Save className="w-4 h-4" />
+            </button>
+          )}
+
+          <button
+            onClick={() => setIsFullscreen(!isFullscreen)}
+            className="p-1.5 text-slate-400 hover:text-white rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700"
+            title={isFullscreen ? 'تصغير الشاشة' : 'ملء الشاشة'}
+          >
+            {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+          </button>
+
+          {/* RUN BUTTON */}
+          <button
+            onClick={handleRun}
+            disabled={isRunning}
+            className="flex items-center gap-2 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs rounded-lg shadow-md shadow-emerald-600/30 transition-all cursor-pointer"
+          >
+            <Play className={`w-3.5 h-3.5 ${isRunning ? 'animate-spin' : 'fill-white'}`} />
+            <span>{isRunning ? 'جاري التشغيل...' : 'تشغيل الكود'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Editor Body + Terminal Split */}
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 overflow-hidden divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-slate-800">
+        {/* Left Side: Code Textarea with Line Numbers */}
+        <div className="lg:col-span-7 flex h-full overflow-hidden bg-slate-950 font-mono text-sm relative">
+          {/* Line Numbers column */}
+          <div
+            ref={lineNumbersRef}
+            className="w-12 py-3 px-2 bg-slate-950/80 text-slate-600 text-xs text-right select-none overflow-hidden border-l border-slate-850"
+            style={{ direction: 'ltr' }}
+          >
+            {lines.map((_, i) => (
+              <div key={i} className="leading-6">
+                {i + 1}
+              </div>
+            ))}
+          </div>
+
+          {/* Code Textarea (LTR for code editing) */}
+          <textarea
+            ref={textareaRef}
+            value={code}
+            onChange={handleCodeChange}
+            onScroll={handleScroll}
+            onKeyDown={handleKeyDown}
+            dir="ltr"
+            spellCheck={false}
+            className="flex-1 p-3 bg-transparent text-slate-100 resize-none focus:outline-none font-['JetBrains_Mono',monospace] text-sm leading-6 tracking-wide placeholder-slate-600 overflow-y-auto selection:bg-indigo-600/40"
+            placeholder="اكتب كود البرنامج هنا..."
+          />
+        </div>
+
+        {/* Right Side: Execution Console & Stdin */}
+        <div className="lg:col-span-5 flex flex-col h-full bg-slate-900 overflow-hidden">
+          {/* Optional Stdin Input Drawer */}
+          {showStdin && (
+            <div className="p-3 border-b border-slate-800 bg-slate-950/40">
+              <label className="block text-xs font-semibold text-slate-400 mb-1">
+                المدخلات القياسية (Standard Input - Stdin):
+              </label>
+              <textarea
+                value={stdin}
+                onChange={(e) => setStdin(e.target.value)}
+                rows={2}
+                dir="ltr"
+                placeholder="أدخل المدخلات سطراً بسطر في حال كان البرنامج يستخدم input()..."
+                className="w-full bg-slate-900 border border-slate-800 text-slate-200 text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+          )}
+
+          {/* Console Output Header */}
+          <div className="flex items-center justify-between px-4 py-2 bg-slate-950/60 border-b border-slate-800">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+              <TerminalIcon className="w-3.5 h-3.5 text-emerald-400" />
+              <span>مخرجات التنفيذ (Console Output)</span>
+            </div>
+
+            {executionStats && (
+              <div className="flex items-center gap-3 text-[11px] font-mono">
+                <div className="flex items-center gap-1 text-slate-400">
+                  <Clock className="w-3 h-3 text-indigo-400" />
+                  <span>{executionStats.timeMs}ms</span>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                    executionStats.status === 'success'
+                      ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                      : 'bg-rose-950 text-rose-400 border border-rose-800'
+                  }`}
+                >
+                  {executionStats.status === 'success' ? 'نجح التنفيذ 0' : `خطأ: ${executionStats.status}`}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Console Output Screen */}
+          <div className="flex-1 p-4 overflow-y-auto bg-slate-950/90 font-mono text-xs text-left" dir="ltr">
+            {isRunning ? (
+              <div className="flex items-center gap-2 text-slate-400 animate-pulse">
+                <Sparkles className="w-4 h-4 text-indigo-400 animate-spin" />
+                <span>جاري معالجة الكود وتنفيذه داخل الحاوية المعزولة...</span>
+              </div>
+            ) : output || errorOutput ? (
+              <div className="space-y-2">
+                {output && (
+                  <pre className="text-emerald-400 whitespace-pre-wrap leading-relaxed font-['JetBrains_Mono',monospace]">
+                    {output}
+                  </pre>
+                )}
+                {errorOutput && (
+                  <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-900/60 text-rose-300">
+                    <div className="flex items-center gap-1 text-rose-400 font-bold mb-1">
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <span>Runtime / Compiler Message:</span>
+                    </div>
+                    <pre className="whitespace-pre-wrap font-['JetBrains_Mono',monospace]">{errorOutput}</pre>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="text-slate-600 italic text-center py-10">
+                اضغط على زر <span className="text-emerald-500 font-bold">"تشغيل الكود"</span> لعرض النتيجة هنا
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
