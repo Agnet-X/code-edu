@@ -20,56 +20,144 @@ export interface ExecutionResult {
   status: 'success' | 'runtime_error' | 'compile_error' | 'timeout' | 'system_error';
 }
 
-const MAX_OUTPUT_LENGTH = 64 * 1024; // 64KB output limit
-const DEFAULT_TIMEOUT_MS = 5000;
-const IS_WINDOWS = os.platform() === 'win32';
+// ─── Piston API (cloud execution, works on Vercel) ───────────────────────────
+const PISTON_API = 'https://emkc.org/api/v2/piston/execute';
 
-export async function executeCode(request: ExecutionRequest): Promise<ExecutionResult> {
-  const { language, code, stdin = '', timeoutMs = DEFAULT_TIMEOUT_MS } = request;
-  const tempId = crypto.randomBytes(6).toString('hex');
-  const tempDir = path.join(os.tmpdir(), `code_run_${tempId}`);
+// Maps our language keys → Piston language + version
+const PISTON_LANG_MAP: Record<string, { language: string; version: string; filename: string }> = {
+  python:     { language: 'python',     version: '3.10.0',  filename: 'main.py'  },
+  python3:    { language: 'python',     version: '3.10.0',  filename: 'main.py'  },
+  javascript: { language: 'javascript', version: '18.15.0', filename: 'main.js'  },
+  js:         { language: 'javascript', version: '18.15.0', filename: 'main.js'  },
+  typescript: { language: 'typescript', version: '5.0.3',   filename: 'main.ts'  },
+  ts:         { language: 'typescript', version: '5.0.3',   filename: 'main.ts'  },
+  cpp:        { language: 'c++',        version: '10.2.0',  filename: 'main.cpp' },
+  'c++':      { language: 'c++',        version: '10.2.0',  filename: 'main.cpp' },
+  php:        { language: 'php',        version: '8.2.3',   filename: 'main.php' },
+};
 
-  try {
-    fs.mkdirSync(tempDir, { recursive: true });
-    const startTime = Date.now();
+async function executeViaPiston(request: ExecutionRequest): Promise<ExecutionResult> {
+  const { language, code, stdin = '', timeoutMs = 5000 } = request;
+  const startTime = Date.now();
 
-    if (language === 'python' || language === 'python3') {
-      return await runPython(code, stdin, timeoutMs, tempDir, startTime);
-    } else if (language === 'javascript' || language === 'js') {
-      return await runJavaScript(code, stdin, timeoutMs, tempDir, startTime);
-    } else if (language === 'typescript' || language === 'ts') {
-      return await runTypeScript(code, stdin, timeoutMs, tempDir, startTime);
-    } else if (language === 'cpp' || language === 'c++') {
-      return await runCpp(code, stdin, timeoutMs, tempDir, startTime);
-    } else if (language === 'php') {
-      return await runPhp(code, stdin, timeoutMs, tempDir, startTime);
-    } else {
-      return {
-        stdout: '',
-        stderr: `اللغة غير مدعومة حالياً: ${language}. اللغات المدعومة: python, javascript, typescript, cpp, php`,
-        exitCode: 1,
-        executionTimeMs: 0,
-        status: 'system_error'
-      };
-    }
-  } catch (err: any) {
+  const pistonLang = PISTON_LANG_MAP[language.toLowerCase()];
+  if (!pistonLang) {
     return {
       stdout: '',
-      stderr: `خطأ في بيئة التشغيل: ${err.message || String(err)}`,
+      stderr: `اللغة غير مدعومة: ${language}. اللغات المدعومة: python, javascript, typescript, cpp, php`,
       exitCode: 1,
       executionTimeMs: 0,
-      status: 'system_error'
+      status: 'system_error',
     };
-  } finally {
-    try {
-      if (fs.existsSync(tempDir)) {
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      }
-    } catch {
-      // ignore cleanup errors
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs + 3000); // extra 3s for network
+
+  try {
+    const response = await fetch(PISTON_API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        language: pistonLang.language,
+        version: pistonLang.version,
+        files: [{ name: pistonLang.filename, content: code }],
+        stdin,
+        run_timeout: timeoutMs,
+        compile_timeout: 8000,
+      }),
+    });
+
+    clearTimeout(timer);
+    const executionTimeMs = Date.now() - startTime;
+
+    if (!response.ok) {
+      const text = await response.text();
+      return {
+        stdout: '',
+        stderr: `خطأ في خدمة التنفيذ (${response.status}): ${text}`,
+        exitCode: 1,
+        executionTimeMs,
+        status: 'system_error',
+      };
     }
+
+    const data = await response.json() as {
+      run: { stdout: string; stderr: string; code: number | null; signal?: string };
+      compile?: { stdout: string; stderr: string; code: number | null };
+      message?: string;
+    };
+
+    // Handle Piston-level error
+    if (data.message) {
+      return {
+        stdout: '',
+        stderr: `خطأ: ${data.message}`,
+        exitCode: 1,
+        executionTimeMs,
+        status: 'system_error',
+      };
+    }
+
+    // Compilation error (for compiled languages)
+    if (data.compile && data.compile.code !== 0 && data.compile.stderr) {
+      return {
+        stdout: data.compile.stdout || '',
+        stderr: `خطأ أثناء الترجمة (Compilation Error):\n${data.compile.stderr}`,
+        exitCode: data.compile.code,
+        executionTimeMs,
+        status: 'compile_error',
+      };
+    }
+
+    const run = data.run;
+    const isTimeout = run.signal === 'SIGKILL' || run.signal === 'SIGTERM';
+
+    if (isTimeout) {
+      return {
+        stdout: run.stdout || '',
+        stderr: 'تجاوز الكود المهلة المحددة للتشغيل (Time Limit Exceeded). تأكد من عدم وجود حلقات لا نهائية.',
+        exitCode: 124,
+        executionTimeMs,
+        status: 'timeout',
+      };
+    }
+
+    return {
+      stdout: run.stdout || '',
+      stderr: run.stderr || '',
+      exitCode: run.code,
+      executionTimeMs,
+      status: run.code === 0 ? 'success' : 'runtime_error',
+    };
+  } catch (err: any) {
+    clearTimeout(timer);
+    const executionTimeMs = Date.now() - startTime;
+
+    if (err.name === 'AbortError') {
+      return {
+        stdout: '',
+        stderr: 'انتهت مهلة الاتصال بخدمة التنفيذ. حاول مجدداً.',
+        exitCode: 1,
+        executionTimeMs,
+        status: 'timeout',
+      };
+    }
+
+    return {
+      stdout: '',
+      stderr: `تعذّر الاتصال بخدمة التنفيذ السحابية: ${err.message}`,
+      exitCode: 1,
+      executionTimeMs,
+      status: 'system_error',
+    };
   }
 }
+
+// ─── Local execution (dev only, Windows/Linux compatible) ─────────────────────
+const MAX_OUTPUT_LENGTH = 64 * 1024;
+const IS_WINDOWS = os.platform() === 'win32';
 
 function runSpawn(
   command: string,
@@ -86,15 +174,14 @@ function runSpawn(
 
     const child = spawn(command, args, {
       cwd,
-      env: { ...process.env, PYTHONUNBUFFERED: '1', NODE_OPTIONS: '--max-old-space-size=128' },
+      env: { ...process.env, PYTHONUNBUFFERED: '1' },
       stdio: ['pipe', 'pipe', 'pipe'],
-      shell: IS_WINDOWS // on Windows, use shell to resolve commands from PATH
+      shell: IS_WINDOWS,
     });
 
     const timer = setTimeout(() => {
       isTimeout = true;
       try {
-        // On Windows, SIGKILL is not available; use taskkill to force-terminate the process tree
         if (IS_WINDOWS) {
           spawn('taskkill', ['/pid', String(child.pid), '/f', '/t']);
         } else {
@@ -103,194 +190,111 @@ function runSpawn(
       } catch {}
     }, timeoutMs);
 
-    if (stdin) {
-      try {
-        child.stdin.write(stdin);
-        child.stdin.end();
-      } catch {}
-    } else {
-      try {
-        child.stdin.end();
-      } catch {}
-    }
+    if (stdin) { try { child.stdin.write(stdin); child.stdin.end(); } catch {} }
+    else        { try { child.stdin.end(); } catch {} }
 
     child.stdout.on('data', (data) => {
-      if (stdout.length < MAX_OUTPUT_LENGTH) {
-        stdout += data.toString('utf-8');
-      } else if (!stdout.endsWith('\n[تم تقليص المخرجات لتجاوز الحد الأقصى]')) {
-        stdout += '\n[تم تقليص المخرجات لتجاوز الحد الأقصى]';
-      }
+      if (stdout.length < MAX_OUTPUT_LENGTH) stdout += data.toString('utf-8');
     });
-
     child.stderr.on('data', (data) => {
-      if (stderr.length < MAX_OUTPUT_LENGTH) {
-        stderr += data.toString('utf-8');
-      }
+      if (stderr.length < MAX_OUTPUT_LENGTH) stderr += data.toString('utf-8');
     });
 
     child.on('error', (err) => {
       clearTimeout(timer);
-      const executionTimeMs = Date.now() - startTime;
-
-      // Provide a helpful error message when the command is not found
-      const isNotFound =
-        (err as any).code === 'ENOENT' ||
-        err.message.toLowerCase().includes('enoent') ||
-        err.message.toLowerCase().includes('not found');
-
-      let friendlyMsg = stderr || err.message;
-      if (isNotFound) {
-        friendlyMsg = `تعذّر تشغيل الأمر "${command}".\n\nتأكد من تثبيته على الجهاز وإضافته إلى متغيّر البيئة PATH.\n\nالخطأ الأصلي: ${err.message}`;
-      }
-
       resolve({
-        stdout,
-        stderr: friendlyMsg,
+        stdout, stderr: stderr || err.message,
         exitCode: 1,
-        executionTimeMs,
-        status: 'system_error'
+        executionTimeMs: Date.now() - startTime,
+        status: 'system_error',
       });
     });
 
     child.on('close', (code) => {
       clearTimeout(timer);
-      const executionTimeMs = Date.now() - startTime;
       if (isTimeout) {
-        resolve({
-          stdout,
-          stderr: 'تجاوز الكود المهلة المحددة للتشغيل (Time Limit Exceeded - 5 ثوانٍ). تأكد من عدم وجود حلقات لا نهائية (Infinite Loops).',
-          exitCode: 124,
-          executionTimeMs,
-          status: 'timeout'
-        });
+        resolve({ stdout, stderr: 'Time Limit Exceeded', exitCode: 124, executionTimeMs: Date.now() - startTime, status: 'timeout' });
       } else {
-        const isSuccess = code === 0;
-        resolve({
-          stdout,
-          stderr,
-          exitCode: code,
-          executionTimeMs,
-          status: isSuccess ? 'success' : 'runtime_error'
-        });
+        resolve({ stdout, stderr, exitCode: code, executionTimeMs: Date.now() - startTime, status: code === 0 ? 'success' : 'runtime_error' });
       }
     });
   });
 }
 
-/**
- * Tries a list of candidate commands in order and returns the first one that resolves.
- * Falls back to the last candidate if none succeed (so the error message is meaningful).
- */
-async function runWithFallback(
-  candidates: string[],
-  args: string[],
-  cwd: string,
-  stdin: string,
-  timeoutMs: number,
-  startTime: number
-): Promise<ExecutionResult> {
+async function runWithFallback(candidates: string[], args: string[], cwd: string, stdin: string, timeoutMs: number, startTime: number): Promise<ExecutionResult> {
   for (let i = 0; i < candidates.length; i++) {
-    const cmd = candidates[i];
-    const result = await runSpawn(cmd, args, cwd, stdin, timeoutMs, startTime);
-    // If the error is NOT a "command not found" issue, return immediately
-    if (result.status !== 'system_error' || i === candidates.length - 1) {
-      return result;
-    }
-    // Heuristic: if stderr mentions ENOENT / "not found" it means the binary isn't installed
-    const isNotFound =
-      result.stderr.toLowerCase().includes('enoent') ||
-      result.stderr.includes('تعذّر تشغيل الأمر');
-    if (!isNotFound) {
-      return result;
-    }
-    // Otherwise, try the next candidate
+    const result = await runSpawn(candidates[i], args, cwd, stdin, timeoutMs, startTime);
+    if (result.status !== 'system_error' || i === candidates.length - 1) return result;
+    const isNotFound = result.stderr.toLowerCase().includes('enoent') || result.stderr.includes('not found') || result.stderr.includes('تعذّر');
+    if (!isNotFound) return result;
   }
-  // Should never reach here
   return runSpawn(candidates[candidates.length - 1], args, cwd, stdin, timeoutMs, startTime);
 }
 
-async function runPython(
-  code: string,
-  stdin: string,
-  timeoutMs: number,
-  tempDir: string,
-  startTime: number
-): Promise<ExecutionResult> {
-  const filePath = path.join(tempDir, 'main.py');
-  fs.writeFileSync(filePath, code, 'utf-8');
-  // On Windows the command is usually "python", on Linux/Mac it's "python3"
-  const candidates = IS_WINDOWS ? ['python', 'python3'] : ['python3', 'python'];
-  return await runWithFallback(candidates, [filePath], tempDir, stdin, timeoutMs, startTime);
+async function executeLocally(request: ExecutionRequest): Promise<ExecutionResult> {
+  const { language, code, stdin = '', timeoutMs = 5000 } = request;
+  const tempId = crypto.randomBytes(6).toString('hex');
+  const tempDir = path.join(os.tmpdir(), `code_run_${tempId}`);
+
+  try {
+    fs.mkdirSync(tempDir, { recursive: true });
+    const startTime = Date.now();
+    const lang = language.toLowerCase();
+
+    if (lang === 'python' || lang === 'python3') {
+      const fp = path.join(tempDir, 'main.py');
+      fs.writeFileSync(fp, code, 'utf-8');
+      return await runWithFallback(IS_WINDOWS ? ['python', 'python3'] : ['python3', 'python'], [fp], tempDir, stdin, timeoutMs, startTime);
+    }
+    if (lang === 'javascript' || lang === 'js') {
+      const fp = path.join(tempDir, 'main.cjs');
+      fs.writeFileSync(fp, code, 'utf-8');
+      return await runSpawn('node', [fp], tempDir, stdin, timeoutMs, startTime);
+    }
+    if (lang === 'typescript' || lang === 'ts') {
+      const fp = path.join(tempDir, 'main.ts');
+      fs.writeFileSync(fp, code, 'utf-8');
+      const localTsx = path.resolve('node_modules', '.bin', IS_WINDOWS ? 'tsx.cmd' : 'tsx');
+      const cmd = fs.existsSync(localTsx) ? localTsx : 'npx';
+      const args = cmd === 'npx' ? ['tsx', fp] : [fp];
+      return await runSpawn(cmd, args, tempDir, stdin, timeoutMs, startTime);
+    }
+    if (lang === 'cpp' || lang === 'c++') {
+      const src = path.join(tempDir, 'main.cpp');
+      const bin = path.join(tempDir, IS_WINDOWS ? 'main.exe' : 'main.out');
+      fs.writeFileSync(src, code, 'utf-8');
+      const compile = await runWithFallback(['g++', 'clang++'], ['-O2', src, '-o', bin], tempDir, '', 8000, startTime);
+      if (compile.exitCode !== 0) return { ...compile, status: 'compile_error', stderr: `خطأ في الترجمة:\n${compile.stderr}` };
+      return await runSpawn(bin, [], tempDir, stdin, timeoutMs, Date.now());
+    }
+    if (lang === 'php') {
+      const fp = path.join(tempDir, 'main.php');
+      fs.writeFileSync(fp, code, 'utf-8');
+      return await runSpawn('php', [fp], tempDir, stdin, timeoutMs, startTime);
+    }
+
+    return { stdout: '', stderr: `اللغة غير مدعومة: ${language}`, exitCode: 1, executionTimeMs: 0, status: 'system_error' };
+  } catch (err: any) {
+    return { stdout: '', stderr: err.message, exitCode: 1, executionTimeMs: 0, status: 'system_error' };
+  } finally {
+    try { if (fs.existsSync(tempDir)) fs.rmSync(tempDir, { recursive: true, force: true }); } catch {}
+  }
 }
 
-async function runJavaScript(
-  code: string,
-  stdin: string,
-  timeoutMs: number,
-  tempDir: string,
-  startTime: number
-): Promise<ExecutionResult> {
-  const filePath = path.join(tempDir, 'main.cjs');
-  fs.writeFileSync(filePath, code, 'utf-8');
-  return await runSpawn('node', [filePath], tempDir, stdin, timeoutMs, startTime);
-}
+// ─── Main entry point ─────────────────────────────────────────────────────────
+const IS_PRODUCTION = process.env.NODE_ENV === 'production' || !!process.env.VERCEL;
 
-async function runTypeScript(
-  code: string,
-  stdin: string,
-  timeoutMs: number,
-  tempDir: string,
-  startTime: number
-): Promise<ExecutionResult> {
-  const filePath = path.join(tempDir, 'main.ts');
-  fs.writeFileSync(filePath, code, 'utf-8');
-  // Prefer local tsx (from node_modules/.bin); fall back to npx tsx
-  const localTsx = path.resolve('node_modules', '.bin', IS_WINDOWS ? 'tsx.cmd' : 'tsx');
-  const tsxCmd = fs.existsSync(localTsx) ? localTsx : 'npx';
-  const tsxArgs = tsxCmd === 'npx' ? ['tsx', filePath] : [filePath];
-  return await runSpawn(tsxCmd, tsxArgs, tempDir, stdin, timeoutMs, startTime);
-}
-
-async function runCpp(
-  code: string,
-  stdin: string,
-  timeoutMs: number,
-  tempDir: string,
-  startTime: number
-): Promise<ExecutionResult> {
-  const srcPath = path.join(tempDir, 'main.cpp');
-  const binPath = path.join(tempDir, IS_WINDOWS ? 'main.exe' : 'main.out');
-  fs.writeFileSync(srcPath, code, 'utf-8');
-
-  // Step 1: Compile — try g++ then clang++
-  const compileResult = await runWithFallback(
-    ['g++', 'clang++'],
-    ['-O2', srcPath, '-o', binPath],
-    tempDir,
-    '',
-    8000,
-    startTime
-  );
-  if (compileResult.exitCode !== 0) {
-    return {
-      ...compileResult,
-      status: 'compile_error',
-      stderr: `خطأ أثناء الترجمة (Compilation Error):\n${compileResult.stderr}`
-    };
+export async function executeCode(request: ExecutionRequest): Promise<ExecutionResult> {
+  // Always use Piston in production (Vercel), local spawn in development
+  if (IS_PRODUCTION) {
+    return executeViaPiston(request);
   }
 
-  // Step 2: Execute compiled binary
-  return await runSpawn(binPath, [], tempDir, stdin, timeoutMs, Date.now());
-}
-
-async function runPhp(
-  code: string,
-  stdin: string,
-  timeoutMs: number,
-  tempDir: string,
-  startTime: number
-): Promise<ExecutionResult> {
-  const filePath = path.join(tempDir, 'main.php');
-  fs.writeFileSync(filePath, code, 'utf-8');
-  return await runSpawn('php', [filePath], tempDir, stdin, timeoutMs, startTime);
+  // In dev: try local first, fall back to Piston if local runtime missing
+  const local = await executeLocally(request);
+  if (local.status === 'system_error' && (local.stderr.includes('ENOENT') || local.stderr.includes('تعذّر'))) {
+    console.log('[codeRunner] Local runtime not found, falling back to Piston API...');
+    return executeViaPiston(request);
+  }
+  return local;
 }
