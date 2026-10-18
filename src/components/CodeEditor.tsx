@@ -168,11 +168,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     setErrorOutput('');
     setExecutionStats(null);
 
-    // If code uses input() and stdin is empty, open stdin input drawer
-    if (codeRequiresInput && !stdin.trim()) {
-      setShowStdin(true);
-    }
-
     const res = await api.executeCode(language, code, stdin);
     setIsRunning(false);
 
@@ -184,10 +179,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         status: res.data.status,
         exitCode: res.data.exitCode
       });
-
-      if (res.data.stderr && (res.data.stderr.includes('EOFError') || res.data.stderr.includes('EOF when reading a line'))) {
-        setShowStdin(true);
-      }
     } else {
       setErrorOutput(res.error || 'فشل في تشغيل الكود');
     }

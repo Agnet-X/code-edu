@@ -463,26 +463,67 @@ async function executeLocally(request: ExecutionRequest): Promise<ExecutionResul
   }
 }
 
+// ─── Smart Stdin Fallback for Interactive Programs ───────────────────────────
+export function generateSmartStdin(code: string, language: string): string {
+  const lang = (language || '').toLowerCase();
+  if (lang.includes('python') || lang.includes('py')) {
+    const inputMatches = [...code.matchAll(/input\s*\(\s*(?:(['"`])(.*?)\1)?\s*\)/g)];
+    if (inputMatches.length === 0 && !code.includes('input(')) return '';
+
+    const lines = inputMatches.map(m => {
+      const prompt = (m[2] || '').toLowerCase();
+      if (prompt.includes('age') || prompt.includes('عمر') || prompt.includes('سن')) return '20';
+      if (prompt.includes('name') || prompt.includes('اسم')) return 'Mustafa';
+      if (prompt.includes('num') || prompt.includes('عدد') || prompt.includes('رقم') || prompt.includes('count')) return '10';
+      if (prompt.includes('score') || prompt.includes('درجة') || prompt.includes('علامة')) return '95';
+      if (prompt.includes('price') || prompt.includes('سعر')) return '50';
+      return '10';
+    });
+
+    if (lines.length === 0) {
+      lines.push('Mustafa', '20', '10', '5');
+    }
+    // Add extra buffer lines
+    lines.push('10', '20', '30');
+    return lines.join('\n') + '\n';
+  }
+
+  if (lang.includes('cpp') || lang.includes('c++')) {
+    if (code.includes('cin') || code.includes('scanf') || code.includes('getline')) {
+      return '10\n20\n30\nMustafa\n';
+    }
+  }
+
+  return '';
+}
+
 // ─── Main entry point ─────────────────────────────────────────────────────────
 const IS_PRODUCTION = process.env.NODE_ENV === 'production' || !!process.env.VERCEL;
 
 export async function executeCode(request: ExecutionRequest): Promise<ExecutionResult> {
+  // If user provided no stdin, generate smart default stdin so programs using input() never crash with EOFError
+  const hasStdin = typeof request.stdin === 'string' && request.stdin.trim().length > 0;
+  const effectiveRequest: ExecutionRequest = {
+    ...request,
+    stdin: hasStdin ? request.stdin : generateSmartStdin(request.code, request.language)
+  };
+
   // Always use cloud execution in production (Vercel)
   if (IS_PRODUCTION) {
-    const result = await executeViaJudge0(request);
+    const result = await executeViaJudge0(effectiveRequest);
     // If Judge0 encountered a system error and user has configured Piston, try Piston
     if (result.status === 'system_error' && (process.env.PISTON_API_KEY || process.env.PISTON_API_URL)) {
       console.log('[codeRunner] Judge0 returned system error, trying configured Piston fallback...');
-      return executeViaPiston(request);
+      return executeViaPiston(effectiveRequest);
     }
     return result;
   }
 
   // In dev: try local first, fall back to Judge0 if local runtime missing
-  const local = await executeLocally(request);
+  const local = await executeLocally(effectiveRequest);
   if (local.status === 'system_error' && (local.stderr.includes('ENOENT') || local.stderr.includes('تعذّر') || local.stderr.includes('not found') || local.stderr.includes('is not recognized'))) {
     console.log('[codeRunner] Local runtime not found, falling back to Judge0 API...');
-    return executeViaJudge0(request);
+    return executeViaJudge0(effectiveRequest);
   }
   return local;
 }
