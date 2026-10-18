@@ -20,8 +20,185 @@ export interface ExecutionResult {
   status: 'success' | 'runtime_error' | 'compile_error' | 'timeout' | 'system_error';
 }
 
-// ─── Piston API (cloud execution, works on Vercel) ───────────────────────────
-const PISTON_API = 'https://emkc.org/api/v2/piston/execute';
+import https from 'https';
+
+// ─── Judge0 CE (cloud execution, open & free, works on Vercel) ───────────────
+const JUDGE0_LANG_MAP: Record<string, number> = {
+  python:     92,  // Python 3.11.2
+  python3:    92,
+  py:         92,
+  javascript: 93,  // Node.js 18.15.0
+  js:         93,
+  node:       93,
+  typescript: 94,  // TypeScript 5.0.3
+  ts:         94,
+  cpp:        105, // C++ (GCC 14.1.0)
+  'c++':      105,
+  c:          103, // C (GCC 14.1.0)
+  php:        98,  // PHP 8.3.11
+  java:       91,  // Java (JDK 17.0.6)
+  csharp:     51,  // C# (Mono 6.6.0)
+  'c#':       51,
+  cs:         51,
+  rust:       108, // Rust 1.85.0
+  go:         107, // Go 1.23.5
+};
+
+async function executeViaJudge0(request: ExecutionRequest): Promise<ExecutionResult> {
+  const { language, code, stdin = '', timeoutMs = 5000 } = request;
+  const startTime = Date.now();
+  const langKey = language.toLowerCase();
+  const languageId = JUDGE0_LANG_MAP[langKey];
+
+  if (!languageId) {
+    return {
+      stdout: '',
+      stderr: `اللغة غير مدعومة: ${language}. اللغات المدعومة: Python, JavaScript, TypeScript, C++, PHP, Java, C, Rust, Go`,
+      exitCode: 1,
+      executionTimeMs: 0,
+      status: 'system_error',
+    };
+  }
+
+  const cpuTimeLimit = Math.max(2, Math.ceil(timeoutMs / 1000));
+
+  return new Promise((resolve) => {
+    let finished = false;
+    const finish = (res: ExecutionResult) => {
+      if (!finished) {
+        finished = true;
+        resolve(res);
+      }
+    };
+
+    const postData = JSON.stringify({
+      language_id: languageId,
+      source_code: code,
+      stdin: stdin || '',
+      cpu_time_limit: cpuTimeLimit,
+    });
+
+    const endpoint = process.env.JUDGE0_API_URL || 'https://ce.judge0.com/submissions?base64_encoded=false&wait=true';
+    const targetUrl = new URL(endpoint);
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'Content-Length': String(Buffer.byteLength(postData)),
+    };
+
+    if (process.env.JUDGE0_API_KEY) {
+      headers['X-RapidAPI-Key'] = process.env.JUDGE0_API_KEY;
+    }
+
+    const req = https.request(targetUrl, {
+      method: 'POST',
+      headers,
+      family: 4,
+      timeout: timeoutMs + 5000,
+    }, (res) => {
+      let body = '';
+      res.on('data', chunk => { body += chunk; });
+      res.on('end', () => {
+        const executionTimeMs = Date.now() - startTime;
+        if (res.statusCode && res.statusCode >= 400) {
+          return finish({
+            stdout: '',
+            stderr: `خطأ في خدمة التنفيذ (${res.statusCode}): ${body}`,
+            exitCode: 1,
+            executionTimeMs,
+            status: 'system_error',
+          });
+        }
+
+        try {
+          const data = JSON.parse(body);
+          const statusId = data.status?.id;
+
+          // 6 = Compilation Error
+          if (statusId === 6) {
+            return finish({
+              stdout: data.stdout || '',
+              stderr: `خطأ أثناء الترجمة (Compilation Error):\n${data.compile_output || data.stderr || ''}`,
+              exitCode: 1,
+              executionTimeMs,
+              memoryUsedKb: data.memory,
+              status: 'compile_error',
+            });
+          }
+
+          // 5 = Time Limit Exceeded
+          if (statusId === 5) {
+            return finish({
+              stdout: data.stdout || '',
+              stderr: 'تجاوز الكود المهلة المحددة للتشغيل (Time Limit Exceeded). تأكد من عدم وجود حلقات لا نهائية.',
+              exitCode: 124,
+              executionTimeMs,
+              memoryUsedKb: data.memory,
+              status: 'timeout',
+            });
+          }
+
+          // 3 = Accepted (Success)
+          if (statusId === 3) {
+            return finish({
+              stdout: data.stdout || '',
+              stderr: data.stderr || '',
+              exitCode: 0,
+              executionTimeMs,
+              memoryUsedKb: data.memory,
+              status: 'success',
+            });
+          }
+
+          // Runtime errors (11 NZEC, 7 SIGSEGV, 8 SIGXFSZ, etc.)
+          return finish({
+            stdout: data.stdout || '',
+            stderr: data.stderr || data.message || (data.status?.description ? `خطأ أثناء التشغيل: ${data.status.description}` : 'Runtime Error'),
+            exitCode: 1,
+            executionTimeMs,
+            memoryUsedKb: data.memory,
+            status: 'runtime_error',
+          });
+        } catch (e: any) {
+          return finish({
+            stdout: '',
+            stderr: `خطأ في معالجة استجابة خدمة التنفيذ: ${e.message}`,
+            exitCode: 1,
+            executionTimeMs,
+            status: 'system_error',
+          });
+        }
+      });
+    });
+
+    req.on('timeout', () => {
+      req.destroy();
+      finish({
+        stdout: '',
+        stderr: 'انتهت مهلة الاتصال بخدمة التنفيذ (Timeout). حاول مجدداً.',
+        exitCode: 124,
+        executionTimeMs: Date.now() - startTime,
+        status: 'timeout',
+      });
+    });
+
+    req.on('error', (err) => {
+      finish({
+        stdout: '',
+        stderr: `تعذّر الاتصال بخدمة التنفيذ: ${err.message}`,
+        exitCode: 1,
+        executionTimeMs: Date.now() - startTime,
+        status: 'system_error',
+      });
+    });
+
+    req.write(postData);
+    req.end();
+  });
+}
+
+// ─── Piston API (secondary cloud execution / self-hosted fallback) ───────────
+const PISTON_API = process.env.PISTON_API_URL || 'https://emkc.org/api/v2/piston/execute';
 
 // Maps our language keys → Piston language + version
 const PISTON_LANG_MAP: Record<string, { language: string; version: string; filename: string }> = {
@@ -55,9 +232,14 @@ async function executeViaPiston(request: ExecutionRequest): Promise<ExecutionRes
   const timer = setTimeout(() => controller.abort(), timeoutMs + 3000); // extra 3s for network
 
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (process.env.PISTON_API_KEY) {
+      headers['Authorization'] = process.env.PISTON_API_KEY;
+    }
+
     const response = await fetch(PISTON_API, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       signal: controller.signal,
       body: JSON.stringify({
         language: pistonLang.language,
@@ -285,16 +467,23 @@ async function executeLocally(request: ExecutionRequest): Promise<ExecutionResul
 const IS_PRODUCTION = process.env.NODE_ENV === 'production' || !!process.env.VERCEL;
 
 export async function executeCode(request: ExecutionRequest): Promise<ExecutionResult> {
-  // Always use Piston in production (Vercel), local spawn in development
+  // Always use cloud execution in production (Vercel)
   if (IS_PRODUCTION) {
-    return executeViaPiston(request);
+    const result = await executeViaJudge0(request);
+    // If Judge0 encountered a system error and user has configured Piston, try Piston
+    if (result.status === 'system_error' && (process.env.PISTON_API_KEY || process.env.PISTON_API_URL)) {
+      console.log('[codeRunner] Judge0 returned system error, trying configured Piston fallback...');
+      return executeViaPiston(request);
+    }
+    return result;
   }
 
-  // In dev: try local first, fall back to Piston if local runtime missing
+  // In dev: try local first, fall back to Judge0 if local runtime missing
   const local = await executeLocally(request);
-  if (local.status === 'system_error' && (local.stderr.includes('ENOENT') || local.stderr.includes('تعذّر'))) {
-    console.log('[codeRunner] Local runtime not found, falling back to Piston API...');
-    return executeViaPiston(request);
+  if (local.status === 'system_error' && (local.stderr.includes('ENOENT') || local.stderr.includes('تعذّر') || local.stderr.includes('not found') || local.stderr.includes('is not recognized'))) {
+    console.log('[codeRunner] Local runtime not found, falling back to Judge0 API...');
+    return executeViaJudge0(request);
   }
   return local;
 }
+
