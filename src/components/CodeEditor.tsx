@@ -158,11 +158,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const lines = code.split('\n');
 
+  const codeRequiresInput =
+    (language.includes('python') && /\binput\s*\(/.test(code)) ||
+    ((language.includes('cpp') || language.includes('c++')) && /\b(cin\s*>>|scanf\s*\()/.test(code));
+
   const handleRun = async () => {
     setIsRunning(true);
     setOutput('');
     setErrorOutput('');
     setExecutionStats(null);
+
+    // If code uses input() and stdin is empty, open stdin input drawer
+    if (codeRequiresInput && !stdin.trim()) {
+      setShowStdin(true);
+    }
 
     const res = await api.executeCode(language, code, stdin);
     setIsRunning(false);
@@ -175,6 +184,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         status: res.data.status,
         exitCode: res.data.exitCode
       });
+
+      if (res.data.stderr && (res.data.stderr.includes('EOFError') || res.data.stderr.includes('EOF when reading a line'))) {
+        setShowStdin(true);
+      }
     } else {
       setErrorOutput(res.error || 'فشل في تشغيل الكود');
     }
@@ -258,14 +271,22 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
         <div className="flex items-center gap-2">
           <button
             onClick={() => setShowStdin(!showStdin)}
-            className={`px-2.5 py-1.5 text-xs rounded-lg border transition-colors flex items-center gap-1.5 ${
+            className={`px-2.5 py-1.5 text-xs rounded-lg border transition-all flex items-center gap-1.5 relative ${
               showStdin
-                ? 'bg-indigo-950 border-indigo-500/50 text-indigo-300'
+                ? 'bg-indigo-950 border-indigo-500/60 text-indigo-300 shadow-sm shadow-indigo-500/20'
+                : codeRequiresInput
+                ? 'bg-amber-950/60 border-amber-500/60 text-amber-300 ring-1 ring-amber-500/30'
                 : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
             }`}
             title="إدخال قياسي للبرنامج (Standard Input)"
           >
+            {codeRequiresInput && !showStdin && (
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping absolute -top-1 -right-1" />
+            )}
             <span>المدخلات (Stdin)</span>
+            {codeRequiresInput && (
+              <span className="text-[10px] text-amber-400 font-bold bg-amber-900/60 px-1 py-0.2 rounded">مطلوب</span>
+            )}
           </button>
 
           <button
@@ -347,19 +368,24 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
         {/* Right Side: Execution Console & Stdin */}
         <div className="lg:col-span-5 flex flex-col h-full bg-slate-900 overflow-hidden">
-          {/* Optional Stdin Input Drawer */}
+          {/* Stdin Input Drawer */}
           {showStdin && (
-            <div className="p-3 border-b border-slate-800 bg-slate-950/40">
-              <label className="block text-xs font-semibold text-slate-400 mb-1">
-                المدخلات القياسية (Standard Input - Stdin):
-              </label>
+            <div className="p-3 border-b border-slate-800 bg-slate-950/80 animate-in fade-in duration-200">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-semibold text-indigo-300 flex items-center gap-1.5">
+                  <span>المدخلات القياسية (Standard Input - Stdin):</span>
+                </label>
+                <span className="text-[11px] text-slate-400">
+                  سطر لكل إدخال (مثال: سطر 1 للاسم، سطر 2 للعمر)
+                </span>
+              </div>
               <textarea
                 value={stdin}
                 onChange={(e) => setStdin(e.target.value)}
-                rows={2}
+                rows={3}
                 dir="ltr"
-                placeholder="أدخل المدخلات سطراً بسطر في حال كان البرنامج يستخدم input()..."
-                className="w-full bg-slate-900 border border-slate-800 text-slate-200 text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-indigo-500"
+                placeholder={"Mustafa\n20"}
+                className="w-full bg-slate-900 border border-slate-700 focus:border-indigo-500 text-slate-100 text-xs rounded-lg p-2.5 font-mono focus:outline-none transition-colors"
               />
             </div>
           )}
@@ -405,12 +431,35 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                   </pre>
                 )}
                 {errorOutput && (
-                  <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-900/60 text-rose-300">
-                    <div className="flex items-center gap-1 text-rose-400 font-bold mb-1">
-                      <AlertTriangle className="w-3.5 h-3.5" />
-                      <span>Runtime / Compiler Message:</span>
+                  <div className="space-y-2">
+                    <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-900/60 text-rose-300">
+                      <div className="flex items-center gap-1 text-rose-400 font-bold mb-1">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>Runtime / Compiler Message:</span>
+                      </div>
+                      <pre className="whitespace-pre-wrap font-['JetBrains_Mono',monospace]">{errorOutput}</pre>
                     </div>
-                    <pre className="whitespace-pre-wrap font-['JetBrains_Mono',monospace]">{errorOutput}</pre>
+
+                    {/* Helpful Arabic Guidance for EOFError */}
+                    {(errorOutput.includes('EOFError') || errorOutput.includes('EOF when reading a line')) && (
+                      <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-600/40 text-amber-200 text-xs flex flex-col gap-2">
+                        <div className="flex items-center gap-2 font-bold text-amber-300">
+                          <Sparkles className="w-4 h-4 text-amber-400" />
+                          <span>تنبيه هام: الكود يحتاج لمدخلات عبر دالة input()</span>
+                        </div>
+                        <p className="text-slate-300 leading-relaxed">
+                          البرنامج توقف لأن دالة <code className="bg-amber-900/60 text-amber-200 px-1.5 py-0.5 rounded font-mono text-[11px]">input()</code> تنتظر من المستخدم إدخال بيانات، ولكن خانة المدخلات كانت فارغة.
+                        </p>
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            onClick={() => setShowStdin(true)}
+                            className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg transition-colors cursor-pointer"
+                          >
+                            فتح خانة المدخلات (Stdin) لكتابة البيانات
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
