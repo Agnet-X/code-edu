@@ -304,6 +304,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       className={`flex flex-col bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl transition-all ${
         isFullscreen ? 'fixed inset-2 z-50' : height
       }`}
+      style={isFullscreen ? {} : { minHeight: '500px' }}
     >
       {/* ── Toolbar ── */}
       <div className="flex flex-wrap items-center justify-between px-3 py-2 bg-[#0d0d16] border-b border-slate-800 gap-2 shrink-0">
@@ -428,12 +429,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       )}
 
       {/* ── Main body: editor + output ── */}
-      <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-slate-800">
+      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-slate-800" style={{ minHeight: 0, height: '100%' }}>
 
         {/* Monaco Editor pane */}
-        <div className="flex-1 min-h-0 lg:min-w-0 overflow-hidden">
+        <div className="flex-1 min-h-0 lg:min-w-0 overflow-hidden" style={{ minHeight: '300px', height: '100%' }}>
           {!editorReady && (
-            <div className="flex items-center justify-center h-full bg-[#0a0a0f] text-slate-500 text-sm gap-2">
+            <div className="flex items-center justify-center h-full bg-[#0a0a0f] text-slate-500 text-sm gap-2" style={{ height: '100%' }}>
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>جاري تحميل المحرر...</span>
             </div>
@@ -445,6 +446,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
             onChange={handleCodeChange}
             onMount={handleEditorMount}
             theme="codeedu-dark"
+            loading={
+              <div className="flex items-center justify-center w-full h-full bg-[#0a0a0f] text-slate-500 text-sm gap-2">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>جاري تحميل المحرر...</span>
+              </div>
+            }
             options={{
               fontSize: 14,
               fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace",

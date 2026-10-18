@@ -208,12 +208,12 @@ export const OnlineCodeEditorView: React.FC = () => {
         </div>
 
         {/* Main Editor Component */}
-        <div className="lg:col-span-9">
+        <div className="lg:col-span-9" style={{ minHeight: '650px' }}>
           <CodeEditor
             key={editorKey}
             initialCode={selectedCode}
             initialLanguage={selectedLanguage}
-            height="h-[650px]"
+            height="h-full"
             allowSaveDraft={true}
           />
         </div>
