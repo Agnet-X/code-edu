@@ -182,6 +182,29 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
   const codeRequiresInput = extractPrompts(code, language).length > 0;
 
+  const formatTerminalOutput = (rawStdout: string, prompts: string[], inputs: Record<number, string>): string => {
+    if (!prompts || prompts.length === 0 || !rawStdout) return rawStdout;
+
+    let remaining = rawStdout;
+    let formatted = '';
+
+    for (let i = 0; i < prompts.length; i++) {
+      const p = prompts[i];
+      const val = inputs[i] || '';
+      const idx = remaining.indexOf(p);
+
+      if (idx !== -1) {
+        formatted += remaining.substring(0, idx + p.length) + ' ' + val + '\n';
+        remaining = remaining.substring(idx + p.length).trimStart();
+      } else {
+        formatted += p + ' ' + val + '\n';
+      }
+    }
+
+    formatted += remaining;
+    return formatted;
+  };
+
   const runExecution = async (inputData: string) => {
     setIsRunning(true);
     setWaitingForInput(false);
@@ -193,7 +216,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     setIsRunning(false);
 
     if (res.success && res.data) {
-      setOutput(res.data.stdout || '');
+      const finalStdout = (pendingPrompts.length > 0 && res.data.stdout)
+        ? formatTerminalOutput(res.data.stdout, pendingPrompts, userInputs)
+        : (res.data.stdout || '');
+
+      setOutput(finalStdout);
       setErrorOutput(res.data.stderr || '');
       setExecutionStats({
         timeMs: res.data.executionTimeMs,
