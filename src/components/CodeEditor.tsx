@@ -156,19 +156,40 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   };
 
+  const [pendingPrompts, setPendingPrompts] = useState<string[]>([]);
+  const [userInputs, setUserInputs] = useState<Record<number, string>>({});
+  const [waitingForInput, setWaitingForInput] = useState(false);
+
   const lines = code.split('\n');
 
-  const codeRequiresInput =
-    (language.includes('python') && /\binput\s*\(/.test(code)) ||
-    ((language.includes('cpp') || language.includes('c++')) && /\b(cin\s*>>|scanf\s*\()/.test(code));
+  const extractPrompts = (src: string, lang: string): string[] => {
+    const l = (lang || '').toLowerCase();
+    const list: string[] = [];
+    if (l.includes('python') || l.includes('py')) {
+      const matches = [...src.matchAll(/input\s*\(\s*(?:(['"`])([\s\S]*?)\1)?\s*\)/g)];
+      for (let i = 0; i < matches.length; i++) {
+        const p = matches[i][2] !== undefined ? matches[i][2].trim() : '';
+        list.push(p || `Enter value ${i + 1}:`);
+      }
+    } else if (l.includes('cpp') || l.includes('c++')) {
+      const cinMatches = [...src.matchAll(/cin\s*>>\s*([a-zA-Z0-9_]+)/g)];
+      for (let i = 0; i < cinMatches.length; i++) {
+        list.push(`Enter ${cinMatches[i][1]}:`);
+      }
+    }
+    return list;
+  };
 
-  const handleRun = async () => {
+  const codeRequiresInput = extractPrompts(code, language).length > 0;
+
+  const runExecution = async (inputData: string) => {
     setIsRunning(true);
+    setWaitingForInput(false);
     setOutput('');
     setErrorOutput('');
     setExecutionStats(null);
 
-    const res = await api.executeCode(language, code, stdin);
+    const res = await api.executeCode(language, code, inputData !== undefined ? inputData : stdin);
     setIsRunning(false);
 
     if (res.success && res.data) {
@@ -182,6 +203,30 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     } else {
       setErrorOutput(res.error || 'فشل في تشغيل الكود');
     }
+  };
+
+  const handleRun = async () => {
+    const prompts = extractPrompts(code, language);
+
+    // If code asks for input: prompt the user right in the terminal!
+    if (prompts.length > 0) {
+      setPendingPrompts(prompts);
+      setWaitingForInput(true);
+      setOutput('');
+      setErrorOutput('');
+      setExecutionStats(null);
+      return;
+    }
+
+    // If no input is requested: run immediately like a standard compiler!
+    await runExecution('');
+  };
+
+  const handleInteractiveSubmit = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const combined = pendingPrompts.map((_, i) => userInputs[i] || '').join('\n') + '\n';
+    setStdin(combined);
+    runExecution(combined);
   };
 
   const handleCopy = () => {
@@ -409,7 +454,66 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
           {/* Console Output Screen */}
           <div className="flex-1 p-4 overflow-y-auto bg-slate-950/90 font-mono text-xs text-left" dir="ltr">
-            {isRunning ? (
+            {waitingForInput ? (
+              <form
+                onSubmit={handleInteractiveSubmit}
+                className="space-y-3.5 p-4 rounded-xl bg-slate-900 border border-emerald-500/40 shadow-xl text-right"
+                dir="rtl"
+              >
+                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                  <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs">
+                    <TerminalIcon className="w-4 h-4 text-emerald-400" />
+                    <span>البرنامج يطلب مدخلات (Input):</span>
+                  </div>
+                  <span className="text-[11px] text-slate-400 font-mono">
+                    {pendingPrompts.length} {pendingPrompts.length === 1 ? 'مدخل مطلوب' : 'مدخلات مطلوبة'}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {pendingPrompts.map((promptLabel, idx) => (
+                    <div key={idx} className="space-y-1">
+                      <label className="text-xs font-mono text-emerald-300 block text-left" dir="ltr">
+                        {promptLabel}
+                      </label>
+                      <input
+                        type="text"
+                        dir="ltr"
+                        autoFocus={idx === 0}
+                        value={userInputs[idx] || ''}
+                        onChange={(e) => setUserInputs(prev => ({ ...prev, [idx]: e.target.value }))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && idx === pendingPrompts.length - 1) {
+                            handleInteractiveSubmit();
+                          }
+                        }}
+                        placeholder="أدخل القيمة هنا..."
+                        className="w-full bg-slate-950 border border-slate-700 focus:border-emerald-500 text-slate-100 text-xs font-mono rounded-lg px-3 py-2 focus:outline-none transition-colors"
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <div className="pt-2 flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={isRunning}
+                    className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-emerald-600/30 transition-all"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-white" />
+                    <span>إدخال وتشغيل الكود (Enter & Run) ↵</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setWaitingForInput(false); runExecution(''); }}
+                    className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs rounded-lg transition-colors cursor-pointer"
+                    title="تشغيل دون إدخال قيم"
+                  >
+                    تخطي
+                  </button>
+                </div>
+              </form>
+            ) : isRunning ? (
               <div className="flex items-center gap-2 text-slate-400 animate-pulse">
                 <Sparkles className="w-4 h-4 text-indigo-400 animate-spin" />
                 <span>جاري معالجة الكود وتنفيذه داخل الحاوية المعزولة...</span>
