@@ -213,7 +213,7 @@ export const OnlineCodeEditorView: React.FC = () => {
             key={editorKey}
             initialCode={selectedCode}
             initialLanguage={selectedLanguage}
-            height="h-full"
+            height="650px"
             allowSaveDraft={true}
           />
         </div>

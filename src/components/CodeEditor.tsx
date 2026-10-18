@@ -1,26 +1,12 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import Editor, { OnMount } from '@monaco-editor/react';
 import { api } from '../services/api.ts';
 import { useAuth } from '../context/AuthContext.tsx';
 import { usePlatform } from '../context/PlatformContext.tsx';
 import {
-  Play,
-  Copy,
-  RotateCcw,
-  Save,
-  Terminal as TerminalIcon,
-  Check,
-  Maximize2,
-  Minimize2,
-  Clock,
-  Sparkles,
-  AlertTriangle,
-  FileCode2,
-  ChevronDown,
-  ChevronUp,
-  Loader2
+  Play, Copy, RotateCcw, Save, Terminal as TerminalIcon,
+  Check, Maximize2, Minimize2, Clock, Sparkles,
+  AlertTriangle, FileCode2, ChevronDown, ChevronUp, Loader2
 } from 'lucide-react';
-import type * as monaco from 'monaco-editor';
 
 interface CodeEditorProps {
   initialCode?: string;
@@ -29,19 +15,6 @@ interface CodeEditorProps {
   onCodeChange?: (code: string) => void;
   allowSaveDraft?: boolean;
 }
-
-// Maps our language keys → Monaco language IDs
-const MONACO_LANG_MAP: Record<string, string> = {
-  python:     'python',
-  python3:    'python',
-  javascript: 'javascript',
-  js:         'javascript',
-  typescript: 'typescript',
-  ts:         'typescript',
-  cpp:        'cpp',
-  'c++':      'cpp',
-  php:        'php',
-};
 
 const STARTER_TEMPLATES: Record<string, string> = {
   python: `# كود بلغة بايثون 3 (Python 3)
@@ -58,7 +31,7 @@ main()
 function main() {
   const language = "JavaScript";
   console.log(\`مرحباً بك في تشغيل كود \${language} على الخادم!\`);
-  
+
   const numbers = [10, 20, 30, 40, 50];
   const doubled = numbers.map(n => n * 2);
   console.log("المصفوفة المضاعفة:", doubled);
@@ -85,15 +58,13 @@ console.log(\`الطالب: \${student.name} - النتيجة: \${student.score}
 #include <iostream>
 #include <vector>
 #include <numeric>
-
 using namespace std;
 
 int main() {
     cout << "مرحباً بك في بيئة C++ التنافسية!" << endl;
-    
+
     vector<int> v = {1, 2, 3, 4, 5};
     int sum = accumulate(v.begin(), v.end(), 0);
-    
     cout << "مجموع عناصر المصفوفة = " << sum << endl;
     return 0;
 }
@@ -111,218 +82,276 @@ foreach ($languages as $index => $lang) {
 `
 };
 
-// Monaco editor theme definition
-const CODEEDU_DARK_THEME = {
-  base: 'vs-dark' as const,
-  inherit: true,
-  rules: [
-    { token: 'comment', foreground: '6A9955', fontStyle: 'italic' },
-    { token: 'keyword', foreground: '569CD6' },
-    { token: 'string', foreground: 'CE9178' },
-    { token: 'number', foreground: 'B5CEA8' },
-    { token: 'type', foreground: '4EC9B0' },
-    { token: 'function', foreground: 'DCDCAA' },
-    { token: 'variable', foreground: '9CDCFE' },
-    { token: 'operator', foreground: 'D4D4D4' },
-  ],
-  colors: {
-    'editor.background': '#0a0a0f',
-    'editor.foreground': '#E2E8F0',
-    'editor.lineHighlightBackground': '#1e293b80',
-    'editorLineNumber.foreground': '#475569',
-    'editorLineNumber.activeForeground': '#94A3B8',
-    'editor.selectionBackground': '#3730a380',
-    'editor.inactiveSelectionBackground': '#3730a340',
-    'editorIndentGuide.background1': '#1e293b',
-    'editorIndentGuide.activeBackground1': '#334155',
-    'editorCursor.foreground': '#818CF8',
-    'scrollbarSlider.background': '#1e293b80',
-    'scrollbarSlider.hoverBackground': '#334155',
-    'editorWidget.background': '#0f172a',
-    'editorSuggestWidget.background': '#0f172a',
-    'editorSuggestWidget.border': '#1e293b',
-    'editorSuggestWidget.selectedBackground': '#1e3a5f',
+// Very lightweight syntax tokenizer (no external deps)
+function tokenize(code: string, lang: string): { type: string; value: string }[] {
+  const tokens: { type: string; value: string }[] = [];
+  let i = 0;
+
+  const KEYWORDS: Record<string, string[]> = {
+    python:     ['def','class','if','elif','else','for','while','return','import','from','as','in','not','and','or','True','False','None','try','except','finally','with','pass','break','continue','lambda','yield','raise','del','global','nonlocal','assert'],
+    javascript: ['function','const','let','var','if','else','for','while','return','import','export','from','class','new','this','typeof','instanceof','try','catch','finally','throw','switch','case','break','continue','default','async','await','of','in','true','false','null','undefined'],
+    typescript: ['function','const','let','var','if','else','for','while','return','import','export','from','class','new','this','typeof','instanceof','try','catch','finally','throw','switch','case','break','continue','default','async','await','of','in','true','false','null','undefined','interface','type','enum','extends','implements','public','private','protected','readonly','abstract','declare','namespace','module'],
+    cpp:        ['int','float','double','char','bool','void','if','else','for','while','do','return','include','using','namespace','class','struct','public','private','protected','new','delete','this','true','false','nullptr','const','static','auto','template','typename','virtual','override','inline','sizeof','typedef','enum','union','switch','case','break','continue','default','throw','try','catch'],
+    php:        ['function','class','if','elseif','else','for','foreach','while','return','echo','print','new','this','true','false','null','public','private','protected','static','abstract','interface','extends','implements','try','catch','finally','throw','namespace','use','require','include'],
+  };
+
+  const kws = new Set(KEYWORDS[lang] || KEYWORDS.javascript);
+
+  while (i < code.length) {
+    const ch = code[i];
+
+    // Newline
+    if (ch === '\n') { tokens.push({ type: 'newline', value: '\n' }); i++; continue; }
+
+    // Single-line comment
+    if ((lang === 'python' || lang === 'php') && ch === '#') {
+      let val = '';
+      while (i < code.length && code[i] !== '\n') val += code[i++];
+      tokens.push({ type: 'comment', value: val }); continue;
+    }
+    if ((lang === 'javascript' || lang === 'typescript' || lang === 'cpp') && ch === '/' && code[i+1] === '/') {
+      let val = '';
+      while (i < code.length && code[i] !== '\n') val += code[i++];
+      tokens.push({ type: 'comment', value: val }); continue;
+    }
+    // Block comment
+    if ((lang !== 'python') && ch === '/' && code[i+1] === '*') {
+      let val = '/*'; i += 2;
+      while (i < code.length && !(code[i-1] === '*' && code[i] === '/')) val += code[i++];
+      val += '/'; i++;
+      tokens.push({ type: 'comment', value: val }); continue;
+    }
+
+    // String (single or double quote)
+    if (ch === '"' || ch === "'") {
+      const q = ch; let val = q; i++;
+      while (i < code.length && code[i] !== q && code[i] !== '\n') {
+        if (code[i] === '\\') { val += code[i++]; }
+        val += code[i++];
+      }
+      val += q; i++;
+      tokens.push({ type: 'string', value: val }); continue;
+    }
+    // Template literal
+    if (ch === '`') {
+      let val = '`'; i++;
+      while (i < code.length && code[i] !== '`') {
+        if (code[i] === '\\') { val += code[i++]; }
+        val += code[i++];
+      }
+      val += '`'; i++;
+      tokens.push({ type: 'string', value: val }); continue;
+    }
+
+    // Number
+    if (/\d/.test(ch) || (ch === '.' && /\d/.test(code[i+1] || ''))) {
+      let val = '';
+      while (i < code.length && /[\d.xXa-fA-F_]/.test(code[i])) val += code[i++];
+      tokens.push({ type: 'number', value: val }); continue;
+    }
+
+    // Identifier / keyword
+    if (/[a-zA-Z_$]/.test(ch)) {
+      let val = '';
+      while (i < code.length && /[\w$]/.test(code[i])) val += code[i++];
+      const type = kws.has(val) ? 'keyword' : /^[A-Z]/.test(val) ? 'type' : 'identifier';
+      tokens.push({ type, value: val }); continue;
+    }
+
+    // Operator / punctuation
+    if (/[+\-*/%=<>!&|^~?:,;(){}[\].@]/.test(ch)) {
+      tokens.push({ type: 'operator', value: ch }); i++; continue;
+    }
+
+    // Whitespace
+    if (/[ \t]/.test(ch)) {
+      let val = '';
+      while (i < code.length && /[ \t]/.test(code[i])) val += code[i++];
+      tokens.push({ type: 'space', value: val }); continue;
+    }
+
+    tokens.push({ type: 'other', value: ch }); i++;
   }
+  return tokens;
+}
+
+const TOKEN_COLORS: Record<string, string> = {
+  keyword:    '#569CD6',
+  string:     '#CE9178',
+  comment:    '#6A9955',
+  number:     '#B5CEA8',
+  type:       '#4EC9B0',
+  identifier: '#9CDCFE',
+  operator:   '#D4D4D4',
+  space:      'inherit',
+  other:      '#D4D4D4',
+  newline:    'inherit',
 };
+
+function HighlightedCode({ code, lang }: { code: string; lang: string }) {
+  const tokens = tokenize(code, lang);
+  return (
+    <>
+      {tokens.map((t, i) =>
+        t.type === 'newline' ? (
+          <br key={i} />
+        ) : (
+          <span key={i} style={{ color: TOKEN_COLORS[t.type] || '#D4D4D4' }}>
+            {t.value}
+          </span>
+        )
+      )}
+    </>
+  );
+}
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
   initialCode,
   initialLanguage = 'python',
-  height = 'h-[500px]',
+  height = '600px',
   onCodeChange,
-  allowSaveDraft = true
+  allowSaveDraft = true,
 }) => {
-  const [language, setLanguage] = useState(initialLanguage);
-  const [code, setCode] = useState(initialCode || STARTER_TEMPLATES[initialLanguage] || STARTER_TEMPLATES.python);
-  const [stdin, setStdin] = useState('');
-  const [showStdin, setShowStdin] = useState(false);
-  const [output, setOutput] = useState('');
-  const [errorOutput, setErrorOutput] = useState('');
-  const [isRunning, setIsRunning] = useState(false);
+  const [language, setLanguage]           = useState(initialLanguage);
+  const [code, setCode]                   = useState(initialCode ?? STARTER_TEMPLATES[initialLanguage] ?? STARTER_TEMPLATES.python);
+  const [stdin, setStdin]                 = useState('');
+  const [showStdin, setShowStdin]         = useState(false);
+  const [output, setOutput]               = useState('');
+  const [errorOutput, setErrorOutput]     = useState('');
+  const [isRunning, setIsRunning]         = useState(false);
   const [executionStats, setExecutionStats] = useState<{ timeMs: number; status: string; exitCode: number | null } | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [draftTitle, setDraftTitle] = useState('كود تدريبي');
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [editorReady, setEditorReady] = useState(false);
-  const [outputExpanded, setOutputExpanded] = useState(true);
+  const [copied, setCopied]               = useState(false);
+  const [draftTitle, setDraftTitle]       = useState('كود تدريبي');
+  const [isFullscreen, setIsFullscreen]   = useState(false);
 
-  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
-  const monacoRef = useRef<typeof monaco | null>(null);
-  const outputRef = useRef<HTMLDivElement>(null);
+  const textareaRef  = useRef<HTMLTextAreaElement>(null);
+  const highlightRef = useRef<HTMLPreElement>(null);
+  const outputRef    = useRef<HTMLDivElement>(null);
 
-  const { role } = useAuth();
+  const { role }  = useAuth();
   const { toast } = usePlatform();
 
-  // Sync from parent when initialCode/initialLanguage changes (e.g. loading a draft)
+  /* ── sync initialCode when parent changes (load draft / exercise) ── */
   useEffect(() => {
-    if (initialCode !== undefined) {
-      setCode(initialCode);
-      if (editorRef.current) {
-        editorRef.current.setValue(initialCode);
-      }
-    }
+    if (initialCode !== undefined) setCode(initialCode);
   }, [initialCode]);
 
-  useEffect(() => {
-    if (editorRef.current && monacoRef.current) {
-      const model = editorRef.current.getModel();
-      if (model) {
-        monacoRef.current.editor.setModelLanguage(model, MONACO_LANG_MAP[language] || language);
-      }
+  /* ── sync scroll: highlight layer follows textarea ── */
+  const syncScroll = useCallback(() => {
+    if (textareaRef.current && highlightRef.current) {
+      highlightRef.current.scrollTop  = textareaRef.current.scrollTop;
+      highlightRef.current.scrollLeft = textareaRef.current.scrollLeft;
     }
-  }, [language]);
-
-  // Scroll output to bottom whenever new output arrives
-  useEffect(() => {
-    if (outputRef.current && (output || errorOutput)) {
-      outputRef.current.scrollTop = outputRef.current.scrollHeight;
-    }
-  }, [output, errorOutput]);
-
-  const handleEditorMount: OnMount = useCallback((editor, monacoInstance) => {
-    editorRef.current = editor;
-    monacoRef.current = monacoInstance;
-
-    // Register custom theme
-    monacoInstance.editor.defineTheme('codeedu-dark', CODEEDU_DARK_THEME);
-    monacoInstance.editor.setTheme('codeedu-dark');
-
-    // Keyboard shortcut: Ctrl+Enter or Cmd+Enter → run code
-    editor.addCommand(
-      monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.Enter,
-      () => { handleRun(); }
-    );
-
-    setEditorReady(true);
   }, []);
 
-  const handleLanguageChange = (newLang: string) => {
-    setLanguage(newLang);
-    const template = STARTER_TEMPLATES[newLang] || '';
-    setCode(template);
-    if (editorRef.current) editorRef.current.setValue(template);
-    if (onCodeChange) onCodeChange(template);
-    setOutput('');
-    setErrorOutput('');
-    setExecutionStats(null);
+  /* ── scroll output to bottom on new output ── */
+  useEffect(() => {
+    if (outputRef.current && (output || errorOutput))
+      outputRef.current.scrollTop = outputRef.current.scrollHeight;
+  }, [output, errorOutput]);
+
+  /* ── handlers ── */
+  const handleLanguageChange = (lang: string) => {
+    setLanguage(lang);
+    const tpl = STARTER_TEMPLATES[lang] ?? '';
+    setCode(tpl);
+    onCodeChange?.(tpl);
+    setOutput(''); setErrorOutput(''); setExecutionStats(null);
   };
 
-  const handleCodeChange = (value: string | undefined) => {
-    const val = value || '';
-    setCode(val);
-    if (onCodeChange) onCodeChange(val);
+  const handleCodeChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setCode(e.target.value);
+    onCodeChange?.(e.target.value);
+    syncScroll();
+  };
+
+  /* Tab key → 4 spaces */
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const ta = e.currentTarget;
+      const start = ta.selectionStart, end = ta.selectionEnd;
+      const next = code.substring(0, start) + '    ' + code.substring(end);
+      setCode(next);
+      onCodeChange?.(next);
+      requestAnimationFrame(() => {
+        ta.selectionStart = ta.selectionEnd = start + 4;
+      });
+    }
+    /* Ctrl/Cmd+Enter → run */
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      handleRun();
+    }
   };
 
   const handleRun = async () => {
-    const currentCode = editorRef.current?.getValue() || code;
-    if (!currentCode.trim()) {
-      toast('الكود فارغ! اكتب شيئاً أولاً', 'error');
-      return;
-    }
-
-    setIsRunning(true);
-    setOutput('');
-    setErrorOutput('');
-    setExecutionStats(null);
-    setOutputExpanded(true);
-
-    const res = await api.executeCode(language, currentCode, stdin);
+    if (!code.trim()) { toast('الكود فارغ!', 'error'); return; }
+    setIsRunning(true); setOutput(''); setErrorOutput(''); setExecutionStats(null);
+    const res = await api.executeCode(language, code, stdin);
     setIsRunning(false);
-
     if (res.success && res.data) {
-      setOutput(res.data.stdout || '');
-      setErrorOutput(res.data.stderr || '');
-      setExecutionStats({
-        timeMs: res.data.executionTimeMs,
-        status: res.data.status,
-        exitCode: res.data.exitCode
-      });
+      setOutput(res.data.stdout ?? '');
+      setErrorOutput(res.data.stderr ?? '');
+      setExecutionStats({ timeMs: res.data.executionTimeMs, status: res.data.status, exitCode: res.data.exitCode });
     } else {
-      setErrorOutput(res.error || 'فشل في تشغيل الكود. تأكد من اتصالك بالإنترنت وأن السيرفر يعمل.');
+      setErrorOutput(res.error ?? 'فشل تشغيل الكود. تأكد من اتصالك بالإنترنت.');
     }
   };
 
   const handleCopy = () => {
-    const currentCode = editorRef.current?.getValue() || code;
-    navigator.clipboard.writeText(currentCode);
-    setCopied(true);
-    toast('تم نسخ الكود إلى الحافظة', 'success');
+    navigator.clipboard.writeText(code);
+    setCopied(true); toast('تم نسخ الكود', 'success');
     setTimeout(() => setCopied(false), 2000);
   };
 
   const handleReset = () => {
-    const defaultTemplate = STARTER_TEMPLATES[language] || '';
-    setCode(defaultTemplate);
-    if (editorRef.current) editorRef.current.setValue(defaultTemplate);
-    if (onCodeChange) onCodeChange(defaultTemplate);
-    setOutput('');
-    setErrorOutput('');
-    setExecutionStats(null);
+    const tpl = STARTER_TEMPLATES[language] ?? '';
+    setCode(tpl); onCodeChange?.(tpl);
+    setOutput(''); setErrorOutput(''); setExecutionStats(null);
     toast('تمت استعادة الكود الافتراضي', 'info');
   };
 
   const handleSaveDraft = async () => {
-    if (!role) {
-      toast('يرجى تسجيل الدخول لحفظ المسودات', 'error');
-      return;
-    }
-    const currentCode = editorRef.current?.getValue() || code;
-    const res = await api.saveCodeDraft(draftTitle, language, currentCode);
-    if (res.success) {
-      toast('تم حفظ مسودة الكود بنجاح في حسابك', 'success');
-    } else {
-      toast(res.error || 'فشل حفظ المسودة', 'error');
-    }
+    if (!role) { toast('يرجى تسجيل الدخول لحفظ المسودات', 'error'); return; }
+    const res = await api.saveCodeDraft(draftTitle, language, code);
+    res.success ? toast('تم الحفظ بنجاح', 'success') : toast(res.error ?? 'فشل الحفظ', 'error');
   };
 
-  const monacoLanguage = MONACO_LANG_MAP[language] || language;
-  const hasOutput = !!(output || errorOutput);
-  const isSuccess = executionStats?.status === 'success';
+  const isSuccess  = executionStats?.status === 'success';
+  const hasOutput  = !!(output || errorOutput);
+  const lineCount  = code.split('\n').length;
+
+  /* ── shared font / size ── */
+  const monoStyle: React.CSSProperties = {
+    fontFamily: "'JetBrains Mono','Fira Code','Cascadia Code',Consolas,monospace",
+    fontSize: 13,
+    lineHeight: '22px',
+    tabSize: 4,
+  };
+
+  const containerH = isFullscreen ? '100dvh' : (typeof height === 'string' && height.endsWith('px') ? height : '620px');
 
   return (
     <div
-      className={`flex flex-col bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl transition-all ${
-        isFullscreen ? 'fixed inset-2 z-50' : height
-      }`}
-      style={isFullscreen ? {} : { minHeight: '500px' }}
+      style={{ height: containerH, display: 'flex', flexDirection: 'column' }}
+      className={`bg-[#0d0d16] border border-slate-800 rounded-2xl overflow-hidden shadow-2xl ${isFullscreen ? 'fixed inset-2 z-50' : ''}`}
     >
-      {/* ── Toolbar ── */}
-      <div className="flex flex-wrap items-center justify-between px-3 py-2 bg-[#0d0d16] border-b border-slate-800 gap-2 shrink-0">
-        {/* Left: traffic lights + language */}
+      {/* ══ Toolbar ══ */}
+      <div className="flex flex-wrap items-center justify-between px-3 py-2 bg-[#090910] border-b border-slate-800 gap-2 shrink-0">
+        {/* left */}
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-full bg-rose-500/80" />
             <span className="w-3 h-3 rounded-full bg-amber-500/80" />
             <span className="w-3 h-3 rounded-full bg-emerald-500/80" />
           </div>
-
           <div className="h-4 w-px bg-slate-800" />
-
           <div className="flex items-center gap-2">
             <FileCode2 className="w-4 h-4 text-indigo-400" />
             <select
               value={language}
-              onChange={(e) => handleLanguageChange(e.target.value)}
+              onChange={e => handleLanguageChange(e.target.value)}
               className="bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-indigo-500 font-mono cursor-pointer"
             >
               <option value="python">Python 3</option>
@@ -332,243 +361,205 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               <option value="php">PHP 8</option>
             </select>
           </div>
-
           {allowSaveDraft && (
             <input
-              type="text"
-              value={draftTitle}
-              onChange={(e) => setDraftTitle(e.target.value)}
+              type="text" value={draftTitle}
+              onChange={e => setDraftTitle(e.target.value)}
               placeholder="اسم المشروع..."
               className="hidden sm:block bg-slate-900/60 border border-slate-800 text-slate-300 text-xs rounded-lg px-2.5 py-1 w-32 focus:outline-none focus:border-indigo-500"
             />
           )}
         </div>
 
-        {/* Right: action buttons */}
+        {/* right */}
         <div className="flex items-center gap-1.5">
           <button
             onClick={() => setShowStdin(v => !v)}
-            className={`px-2.5 py-1.5 text-xs rounded-lg border transition-colors flex items-center gap-1.5 ${
-              showStdin
-                ? 'bg-indigo-950 border-indigo-500/60 text-indigo-300'
-                : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
-            }`}
-            title="المدخلات القياسية"
+            className={`px-2.5 py-1.5 text-xs rounded-lg border transition-colors flex items-center gap-1.5 ${showStdin ? 'bg-indigo-950 border-indigo-500/60 text-indigo-300' : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'}`}
           >
-            <span className="hidden sm:inline">المدخلات</span>
-            <span className="sm:hidden">stdin</span>
+            <span>المدخلات</span>
             {showStdin ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
           </button>
-
-          <button
-            onClick={handleCopy}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 transition-colors"
-            title="نسخ الكود"
-          >
+          <button onClick={handleCopy} className="p-1.5 text-slate-400 hover:text-white rounded-lg bg-slate-900 border border-slate-800" title="نسخ">
             {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
           </button>
-
-          <button
-            onClick={handleReset}
-            className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 transition-colors"
-            title="إعادة تعيين الكود"
-          >
+          <button onClick={handleReset} className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg bg-slate-900 border border-slate-800" title="إعادة تعيين">
             <RotateCcw className="w-4 h-4" />
           </button>
-
           {allowSaveDraft && (
-            <button
-              onClick={handleSaveDraft}
-              className="p-1.5 text-slate-400 hover:text-indigo-400 rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 transition-colors"
-              title="حفظ مسودة"
-            >
+            <button onClick={handleSaveDraft} className="p-1.5 text-slate-400 hover:text-indigo-400 rounded-lg bg-slate-900 border border-slate-800" title="حفظ مسودة">
               <Save className="w-4 h-4" />
             </button>
           )}
-
-          <button
-            onClick={() => setIsFullscreen(v => !v)}
-            className="p-1.5 text-slate-400 hover:text-white rounded-lg bg-slate-900 border border-slate-800 hover:border-slate-700 transition-colors"
-            title={isFullscreen ? 'تصغير' : 'ملء الشاشة'}
-          >
+          <button onClick={() => setIsFullscreen(v => !v)} className="p-1.5 text-slate-400 hover:text-white rounded-lg bg-slate-900 border border-slate-800">
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
-
-          {/* RUN BUTTON */}
           <button
-            onClick={handleRun}
-            disabled={isRunning}
-            className="flex items-center gap-2 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-xs rounded-lg shadow-md shadow-emerald-600/30 transition-all cursor-pointer"
+            onClick={handleRun} disabled={isRunning}
+            className="flex items-center gap-2 px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs rounded-lg shadow-md shadow-emerald-600/30 transition-all"
           >
-            {isRunning
-              ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              : <Play className="w-3.5 h-3.5 fill-white" />
-            }
+            {isRunning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 fill-white" />}
             <span className="hidden sm:inline">{isRunning ? 'جاري التشغيل...' : 'تشغيل  ⌘↵'}</span>
-            <span className="sm:hidden">{isRunning ? '...' : 'Run'}</span>
           </button>
         </div>
       </div>
 
-      {/* ── Stdin drawer ── */}
+      {/* ══ Stdin drawer ══ */}
       {showStdin && (
         <div className="px-4 py-3 border-b border-slate-800 bg-slate-950/70 shrink-0">
           <label className="text-xs font-semibold text-indigo-300 mb-1.5 block">
-            المدخلات القياسية (Standard Input)
-            <span className="text-slate-500 font-normal mr-2">— سطر لكل مدخل</span>
+            المدخلات القياسية (stdin) <span className="text-slate-500 font-normal">— سطر لكل مدخل</span>
           </label>
           <textarea
-            value={stdin}
-            onChange={(e) => setStdin(e.target.value)}
-            rows={3}
-            dir="ltr"
-            placeholder="أدخل المدخلات هنا..."
+            value={stdin} onChange={e => setStdin(e.target.value)}
+            rows={3} dir="ltr" placeholder="أدخل المدخلات هنا..."
             className="w-full bg-slate-900 border border-slate-700 text-slate-100 text-xs rounded-lg p-2.5 font-mono focus:outline-none focus:border-indigo-500 resize-y"
           />
         </div>
       )}
 
-      {/* ── Main body: editor + output ── */}
-      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden divide-y lg:divide-y-0 lg:divide-x lg:divide-x-reverse divide-slate-800" style={{ minHeight: 0, height: '100%' }}>
+      {/* ══ Editor + Output ══ */}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'row', overflow: 'hidden' }}>
 
-        {/* Monaco Editor pane */}
-        <div className="flex-1 min-h-0 lg:min-w-0 overflow-hidden" style={{ minHeight: '300px', height: '100%' }}>
-          {!editorReady && (
-            <div className="flex items-center justify-center h-full bg-[#0a0a0f] text-slate-500 text-sm gap-2" style={{ height: '100%' }}>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>جاري تحميل المحرر...</span>
-            </div>
-          )}
-          <Editor
-            height="100%"
-            language={monacoLanguage}
-            value={code}
-            onChange={handleCodeChange}
-            onMount={handleEditorMount}
-            theme="codeedu-dark"
-            loading={
-              <div className="flex items-center justify-center w-full h-full bg-[#0a0a0f] text-slate-500 text-sm gap-2">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>جاري تحميل المحرر...</span>
-              </div>
-            }
-            options={{
-              fontSize: 14,
-              fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace",
-              fontLigatures: true,
-              lineHeight: 22,
-              minimap: { enabled: false },
-              scrollBeyondLastLine: false,
-              wordWrap: 'on',
-              tabSize: 4,
-              insertSpaces: true,
-              automaticLayout: true,
-              suggest: { showKeywords: true, showSnippets: true },
-              quickSuggestions: { other: true, comments: false, strings: false },
-              acceptSuggestionOnEnter: 'on',
-              renderLineHighlight: 'line',
-              smoothScrolling: true,
-              cursorBlinking: 'smooth',
-              cursorSmoothCaretAnimation: 'on',
-              padding: { top: 12, bottom: 12 },
-              bracketPairColorization: { enabled: true },
-              guides: { bracketPairs: true, indentation: true },
-              folding: true,
-              foldingHighlight: true,
-              showUnused: true,
-              renderWhitespace: 'none',
-              scrollbar: {
-                verticalScrollbarSize: 6,
-                horizontalScrollbarSize: 6,
-              },
+        {/* ── Code area ── */}
+        <div style={{ flex: '1 1 0', display: 'flex', overflow: 'hidden', background: '#0a0a0f', borderRight: '1px solid #1e293b' }}>
+
+          {/* Line numbers */}
+          <div
+            style={{
+              width: 44, flexShrink: 0,
+              padding: '12px 8px 12px 4px',
+              background: '#090910',
+              color: '#475569',
+              textAlign: 'right',
+              userSelect: 'none',
+              overflowY: 'hidden',
+              borderRight: '1px solid #1e293b',
+              ...monoStyle,
             }}
-          />
+            aria-hidden="true"
+          >
+            {Array.from({ length: lineCount }, (_, i) => (
+              <div key={i} style={{ lineHeight: '22px', minHeight: 22 }}>{i + 1}</div>
+            ))}
+          </div>
+
+          {/* Highlight + Textarea overlay */}
+          <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+            {/* Syntax-highlighted backdrop */}
+            <pre
+              ref={highlightRef}
+              aria-hidden="true"
+              style={{
+                position: 'absolute', inset: 0,
+                margin: 0, padding: '12px 12px',
+                whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                overflowY: 'auto', overflowX: 'auto',
+                color: '#D4D4D4',
+                pointerEvents: 'none',
+                ...monoStyle,
+              }}
+            >
+              <HighlightedCode code={code} lang={language} />
+              {/* trailing space so last line has height */}
+              {'\n '}
+            </pre>
+
+            {/* Invisible editable textarea on top */}
+            <textarea
+              ref={textareaRef}
+              value={code}
+              onChange={handleCodeChange}
+              onScroll={syncScroll}
+              onKeyDown={handleKeyDown}
+              dir="ltr"
+              spellCheck={false}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              placeholder="// اكتب كودك هنا..."
+              style={{
+                position: 'absolute', inset: 0,
+                margin: 0, padding: '12px 12px',
+                width: '100%', height: '100%',
+                resize: 'none',
+                background: 'transparent',
+                color: 'transparent',
+                caretColor: '#818CF8',
+                border: 'none',
+                outline: 'none',
+                overflowY: 'auto', overflowX: 'auto',
+                whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+                ...monoStyle,
+              }}
+            />
+          </div>
         </div>
 
-        {/* Output / Console pane */}
-        <div className="lg:w-[42%] shrink-0 flex flex-col bg-[#0a0a0f] overflow-hidden">
+        {/* ── Output pane ── */}
+        <div style={{ width: '42%', flexShrink: 0, display: 'flex', flexDirection: 'column', background: '#080810', overflow: 'hidden' }}>
+
           {/* Console header */}
-          <div
-            className="flex items-center justify-between px-4 py-2 bg-[#0d0d16] border-b border-slate-800 shrink-0 cursor-pointer select-none"
-            onClick={() => setOutputExpanded(v => !v)}
-          >
+          <div className="flex items-center justify-between px-4 py-2 bg-[#090910] border-b border-slate-800 shrink-0">
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
               <TerminalIcon className="w-3.5 h-3.5 text-emerald-400" />
               <span>مخرجات التنفيذ</span>
             </div>
-
-            <div className="flex items-center gap-3">
-              {executionStats && (
-                <div className="flex items-center gap-2 text-[11px] font-mono">
-                  <div className="flex items-center gap-1 text-slate-400">
-                    <Clock className="w-3 h-3 text-indigo-400" />
-                    <span>{executionStats.timeMs}ms</span>
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                      isSuccess
-                        ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                        : 'bg-rose-950 text-rose-400 border border-rose-800'
-                    }`}
-                  >
-                    {isSuccess ? '✓ نجح' : `✗ ${executionStats.status}`}
-                  </span>
-                </div>
-              )}
-              {outputExpanded ? <ChevronUp className="w-3.5 h-3.5 text-slate-500" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-500" />}
-            </div>
+            {executionStats && (
+              <div className="flex items-center gap-2 text-[11px] font-mono">
+                <Clock className="w-3 h-3 text-indigo-400" />
+                <span className="text-slate-400">{executionStats.timeMs}ms</span>
+                <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${isSuccess ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-rose-950 text-rose-400 border-rose-800'}`}>
+                  {isSuccess ? '✓ نجح' : '✗ خطأ'}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Console body */}
-          {outputExpanded && (
-            <div
-              ref={outputRef}
-              className="flex-1 p-4 overflow-y-auto font-mono text-xs"
-              dir="ltr"
-            >
-              {isRunning ? (
-                <div className="flex items-center gap-2 text-slate-400 animate-pulse">
-                  <Sparkles className="w-4 h-4 text-indigo-400 animate-spin" />
-                  <span>جاري تشغيل الكود وتنفيذه على الخادم...</span>
-                </div>
-              ) : hasOutput ? (
-                <div className="space-y-3">
-                  {output && (
-                    <pre className="text-emerald-400 whitespace-pre-wrap leading-relaxed break-words">
-                      {output}
-                    </pre>
-                  )}
-                  {errorOutput && (
-                    <div className="space-y-2">
-                      <div className="p-3 rounded-lg bg-rose-950/40 border border-rose-900/60 text-rose-300">
-                        <div className="flex items-center gap-1.5 text-rose-400 font-bold mb-1.5 text-[11px]">
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                          <span>رسالة الخطأ (Error):</span>
-                        </div>
-                        <pre className="whitespace-pre-wrap break-words text-rose-300">{errorOutput}</pre>
-                      </div>
-
-                      {/* Hint for missing stdin */}
-                      {(errorOutput.includes('EOFError') || errorOutput.includes('EOF when reading a line')) && (
-                        <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-800/40 text-amber-200 text-xs leading-relaxed">
-                          💡 الكود يطلب مدخلات عبر <code className="bg-amber-900/60 px-1 rounded font-mono">input()</code>. افتح <strong>المدخلات</strong> في الأعلى واكتب القيم ثم اضغط تشغيل مجدداً.
-                        </div>
-                      )}
+          <div
+            ref={outputRef}
+            dir="ltr"
+            style={{
+              flex: 1, padding: 16, overflowY: 'auto',
+              fontFamily: monoStyle.fontFamily, fontSize: 12, lineHeight: '20px',
+            }}
+          >
+            {isRunning ? (
+              <div className="flex items-center gap-2 text-slate-400 animate-pulse">
+                <Sparkles className="w-4 h-4 text-indigo-400 animate-spin" />
+                <span>جاري التنفيذ على الخادم...</span>
+              </div>
+            ) : hasOutput ? (
+              <div className="space-y-3">
+                {output && <pre style={{ color: '#4ade80', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{output}</pre>}
+                {errorOutput && (
+                  <div>
+                    <div className="flex items-center gap-1.5 mb-1.5" style={{ color: '#f87171', fontSize: 11 }}>
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <strong>Error:</strong>
                     </div>
-                  )}
-                </div>
-              ) : (
-                <div className="text-slate-600 italic text-center py-12 flex flex-col items-center gap-3">
-                  <TerminalIcon className="w-8 h-8 text-slate-800" />
-                  <span>
-                    اضغط <kbd className="bg-slate-800 text-emerald-400 px-1.5 py-0.5 rounded text-xs font-bold non-italic">تشغيل</kbd> أو{' '}
-                    <kbd className="bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded text-xs font-mono non-italic">Ctrl+Enter</kbd>{' '}
-                    لعرض النتيجة
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
+                    <pre style={{ color: '#fca5a5', whiteSpace: 'pre-wrap', wordBreak: 'break-word', background: 'rgba(220,38,38,0.08)', padding: 10, borderRadius: 8, border: '1px solid rgba(220,38,38,0.2)' }}>
+                      {errorOutput}
+                    </pre>
+                    {(errorOutput.includes('EOFError') || errorOutput.includes('EOF when reading')) && (
+                      <div className="mt-2 p-2.5 rounded-lg text-xs" style={{ background: 'rgba(217,119,6,0.15)', border: '1px solid rgba(217,119,6,0.3)', color: '#fcd34d' }}>
+                        💡 الكود يطلب مدخلات. افتح <strong>المدخلات (stdin)</strong> في الأعلى واكتب القيم ثم أعد التشغيل.
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div style={{ textAlign: 'center', color: '#334155', paddingTop: 48 }}>
+                <TerminalIcon className="w-8 h-8 mx-auto mb-3 opacity-30" style={{ color: '#475569' }} />
+                <p style={{ fontSize: 12 }}>
+                  اضغط <span style={{ color: '#34d399', fontWeight: 700 }}>تشغيل</span> أو{' '}
+                  <kbd style={{ background: '#1e293b', color: '#94a3b8', padding: '1px 5px', borderRadius: 4, fontFamily: 'monospace', fontSize: 11 }}>Ctrl+Enter</kbd>
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
