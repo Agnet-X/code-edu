@@ -472,23 +472,39 @@ export async function executeCode(request: ExecutionRequest): Promise<ExecutionR
     stdin: typeof request.stdin === 'string' ? request.stdin : ''
   };
 
-  // Always use cloud execution in production (Vercel)
-  if (IS_PRODUCTION) {
-    const result = await executeViaJudge0(cleanRequest);
-    // If Judge0 encountered a system error and user has configured Piston, try Piston
-    if (result.status === 'system_error' && (process.env.PISTON_API_KEY || process.env.PISTON_API_URL)) {
-      console.log('[codeRunner] Judge0 returned system error, trying configured Piston fallback...');
-      return executeViaPiston(cleanRequest);
-    }
-    return result;
-  }
+  // Determine execution strategy:
+  //   1. Local  → if runtime available (dev only)
+  //   2. Piston → fast, free, no-key-required cloud API
+  //   3. Judge0 → fallback (requires API key for reliable usage)
 
-  // In dev: try local first, fall back to Judge0 if local runtime missing
-  const local = await executeLocally(cleanRequest);
-  if (local.status === 'system_error' && (local.stderr.includes('ENOENT') || local.stderr.includes('تعذّر') || local.stderr.includes('not found') || local.stderr.includes('is not recognized'))) {
-    console.log('[codeRunner] Local runtime not found, falling back to Judge0 API...');
+  if (IS_PRODUCTION) {
+    // Production: Piston first, then Judge0
+    console.log('[codeRunner] Production mode → trying Piston API...');
+    const pistonResult = await executeViaPiston(cleanRequest);
+    if (pistonResult.status !== 'system_error') return pistonResult;
+
+    console.log('[codeRunner] Piston failed, falling back to Judge0...');
     return executeViaJudge0(cleanRequest);
   }
-  return local;
+
+  // Development: try local execution first
+  const local = await executeLocally(cleanRequest);
+  const localRuntimeMissing =
+    local.status === 'system_error' &&
+    (local.stderr.includes('ENOENT') ||
+      local.stderr.includes('not found') ||
+      local.stderr.includes('is not recognized') ||
+      local.stderr.includes('تعذّر'));
+
+  if (!localRuntimeMissing) return local;
+
+  // Local runtime missing → try Piston
+  console.log('[codeRunner] Local runtime not found, trying Piston API...');
+  const pistonResult = await executeViaPiston(cleanRequest);
+  if (pistonResult.status !== 'system_error') return pistonResult;
+
+  // Last resort: Judge0
+  console.log('[codeRunner] Piston failed, falling back to Judge0...');
+  return executeViaJudge0(cleanRequest);
 }
 
