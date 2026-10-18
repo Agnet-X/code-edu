@@ -26,16 +26,15 @@ interface CodeEditorProps {
 }
 
 const STARTER_TEMPLATES: Record<string, string> = {
-  python: `# حل مسألة بلغة بايثون 3
-def solve():
-    name = input("ما اسمك؟ ") if False else "طالب كود إديو"
-    print(f"أهلاً بك يا {name} في بيئة بايثون المتقدمة!")
+  python: `# كود بلغة بايثون 3 (Python 3)
+def main():
+    print("مرحباً بك في منصة كود إديو للبرمجة!")
     
     # حساب مجموع الأرقام من 1 إلى 10
     total = sum(range(1, 11))
     print(f"مجموع الأعداد من 1 إلى 10 هو: {total}")
 
-solve()
+main()
 `,
   javascript: `// تنفيذ كود بلغة جافاسكريبت (Node.js)
 function main() {
@@ -82,11 +81,16 @@ int main() {
 }
 `,
   php: `<?php
-// تنفيذ كود بلغة PHP
-echo "مرحباً بك في بيئة PHP التعليمية!\n";
-$arr = ["بايثون", "++C", "جافاسكريبت", "PHP"];
-echo "لغات البرمجة المتاحة: " . implode(" - ", $arr) . "\n";
-?>`
+// كود بلغة PHP 8
+$title = "منصة كود إديو";
+$languages = ["Python", "JavaScript", "C++", "PHP"];
+
+echo "أهلاً بك في $title\\n";
+echo "اللغات المتاحة:\\n";
+foreach ($languages as $index => $lang) {
+    echo ($index + 1) . ". $lang\\n";
+}
+`
 };
 
 export const CodeEditor: React.FC<CodeEditorProps> = ({
@@ -156,71 +160,20 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   };
 
-  const [pendingPrompts, setPendingPrompts] = useState<string[]>([]);
-  const [userInputs, setUserInputs] = useState<Record<number, string>>({});
-  const [waitingForInput, setWaitingForInput] = useState(false);
-
   const lines = code.split('\n');
 
-  const extractPrompts = (src: string, lang: string): string[] => {
-    const l = (lang || '').toLowerCase();
-    const list: string[] = [];
-    if (l.includes('python') || l.includes('py')) {
-      const matches = [...src.matchAll(/input\s*\(\s*(?:(['"`])([\s\S]*?)\1)?\s*\)/g)];
-      for (let i = 0; i < matches.length; i++) {
-        const p = matches[i][2] !== undefined ? matches[i][2].trim() : '';
-        list.push(p || `Enter value ${i + 1}:`);
-      }
-    } else if (l.includes('cpp') || l.includes('c++')) {
-      const cinMatches = [...src.matchAll(/cin\s*>>\s*([a-zA-Z0-9_]+)/g)];
-      for (let i = 0; i < cinMatches.length; i++) {
-        list.push(`Enter ${cinMatches[i][1]}:`);
-      }
-    }
-    return list;
-  };
-
-  const codeRequiresInput = extractPrompts(code, language).length > 0;
-
-  const formatTerminalOutput = (rawStdout: string, prompts: string[], inputs: Record<number, string>): string => {
-    if (!prompts || prompts.length === 0 || !rawStdout) return rawStdout;
-
-    let remaining = rawStdout;
-    let formatted = '';
-
-    for (let i = 0; i < prompts.length; i++) {
-      const p = prompts[i];
-      const val = inputs[i] || '';
-      const idx = remaining.indexOf(p);
-
-      if (idx !== -1) {
-        formatted += remaining.substring(0, idx + p.length) + ' ' + val + '\n';
-        remaining = remaining.substring(idx + p.length).trimStart();
-      } else {
-        formatted += p + ' ' + val + '\n';
-      }
-    }
-
-    formatted += remaining;
-    return formatted;
-  };
-
-  const runExecution = async (inputData: string) => {
+  // Standard Run: executes code directly and displays output in terminal
+  const handleRun = async () => {
     setIsRunning(true);
-    setWaitingForInput(false);
     setOutput('');
     setErrorOutput('');
     setExecutionStats(null);
 
-    const res = await api.executeCode(language, code, inputData !== undefined ? inputData : stdin);
+    const res = await api.executeCode(language, code, stdin);
     setIsRunning(false);
 
     if (res.success && res.data) {
-      const finalStdout = (pendingPrompts.length > 0 && res.data.stdout)
-        ? formatTerminalOutput(res.data.stdout, pendingPrompts, userInputs)
-        : (res.data.stdout || '');
-
-      setOutput(finalStdout);
+      setOutput(res.data.stdout || '');
       setErrorOutput(res.data.stderr || '');
       setExecutionStats({
         timeMs: res.data.executionTimeMs,
@@ -230,30 +183,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     } else {
       setErrorOutput(res.error || 'فشل في تشغيل الكود');
     }
-  };
-
-  const handleRun = async () => {
-    const prompts = extractPrompts(code, language);
-
-    // If code asks for input: prompt the user right in the terminal!
-    if (prompts.length > 0) {
-      setPendingPrompts(prompts);
-      setWaitingForInput(true);
-      setOutput('');
-      setErrorOutput('');
-      setExecutionStats(null);
-      return;
-    }
-
-    // If no input is requested: run immediately like a standard compiler!
-    await runExecution('');
-  };
-
-  const handleInteractiveSubmit = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const combined = pendingPrompts.map((_, i) => userInputs[i] || '').join('\n') + '\n';
-    setStdin(combined);
-    runExecution(combined);
   };
 
   const handleCopy = () => {
@@ -332,24 +261,17 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
         {/* Action Buttons */}
         <div className="flex items-center gap-2">
+          {/* Stdin Toggle Button */}
           <button
             onClick={() => setShowStdin(!showStdin)}
-            className={`px-2.5 py-1.5 text-xs rounded-lg border transition-all flex items-center gap-1.5 relative ${
+            className={`px-2.5 py-1.5 text-xs rounded-lg border transition-colors flex items-center gap-1.5 ${
               showStdin
-                ? 'bg-indigo-950 border-indigo-500/60 text-indigo-300 shadow-sm shadow-indigo-500/20'
-                : codeRequiresInput
-                ? 'bg-amber-950/60 border-amber-500/60 text-amber-300 ring-1 ring-amber-500/30'
+                ? 'bg-indigo-950 border-indigo-500/60 text-indigo-300'
                 : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
             }`}
-            title="إدخال قياسي للبرنامج (Standard Input)"
+            title="المدخلات القياسية للبرنامج (Standard Input - Stdin)"
           >
-            {codeRequiresInput && !showStdin && (
-              <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping absolute -top-1 -right-1" />
-            )}
             <span>المدخلات (Stdin)</span>
-            {codeRequiresInput && (
-              <span className="text-[10px] text-amber-400 font-bold bg-amber-900/60 px-1 py-0.2 rounded">مطلوب</span>
-            )}
           </button>
 
           <button
@@ -431,24 +353,22 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
         {/* Right Side: Execution Console & Stdin */}
         <div className="lg:col-span-5 flex flex-col h-full bg-slate-900 overflow-hidden">
-          {/* Stdin Input Drawer */}
+          {/* Stdin Drawer (shown when user clicks المدخلات) */}
           {showStdin && (
-            <div className="p-3 border-b border-slate-800 bg-slate-950/80 animate-in fade-in duration-200">
+            <div className="p-3 border-b border-slate-800 bg-slate-950/70">
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-semibold text-indigo-300 flex items-center gap-1.5">
-                  <span>المدخلات القياسية (Standard Input - Stdin):</span>
+                <label className="text-xs font-semibold text-indigo-300">
+                  المدخلات القياسية (Standard Input - Stdin):
                 </label>
-                <span className="text-[11px] text-slate-400">
-                  سطر لكل إدخال (مثال: سطر 1 للاسم، سطر 2 للعمر)
-                </span>
+                <span className="text-[11px] text-slate-400">سطر لكل مدخل في حال كان الكود يستخدم input() أو cin</span>
               </div>
               <textarea
                 value={stdin}
                 onChange={(e) => setStdin(e.target.value)}
-                rows={3}
+                rows={2}
                 dir="ltr"
-                placeholder={"Mustafa\n20"}
-                className="w-full bg-slate-900 border border-slate-700 focus:border-indigo-500 text-slate-100 text-xs rounded-lg p-2.5 font-mono focus:outline-none transition-colors"
+                placeholder="أدخل المدخلات هنا سطراً بسطر..."
+                className="w-full bg-slate-900 border border-slate-700 text-slate-100 text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-indigo-500"
               />
             </div>
           )}
@@ -481,69 +401,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
 
           {/* Console Output Screen */}
           <div className="flex-1 p-4 overflow-y-auto bg-slate-950/90 font-mono text-xs text-left" dir="ltr">
-            {waitingForInput ? (
-              <form
-                onSubmit={handleInteractiveSubmit}
-                className="space-y-3.5 p-4 rounded-xl bg-slate-900 border border-emerald-500/40 shadow-xl text-right"
-                dir="rtl"
-              >
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                  <div className="flex items-center gap-2 text-emerald-400 font-bold text-xs">
-                    <TerminalIcon className="w-4 h-4 text-emerald-400" />
-                    <span>البرنامج يطلب مدخلات (Input):</span>
-                  </div>
-                  <span className="text-[11px] text-slate-400 font-mono">
-                    {pendingPrompts.length} {pendingPrompts.length === 1 ? 'مدخل مطلوب' : 'مدخلات مطلوبة'}
-                  </span>
-                </div>
-
-                <div className="space-y-2.5">
-                  {pendingPrompts.map((promptLabel, idx) => (
-                    <div key={idx} className="space-y-1">
-                      <label className="text-xs font-mono text-emerald-300 block text-left" dir="ltr">
-                        {promptLabel}
-                      </label>
-                      <input
-                        type="text"
-                        dir="ltr"
-                        autoFocus={idx === 0}
-                        value={userInputs[idx] || ''}
-                        onChange={(e) => setUserInputs(prev => ({ ...prev, [idx]: e.target.value }))}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && idx === pendingPrompts.length - 1) {
-                            handleInteractiveSubmit();
-                          }
-                        }}
-                        placeholder="أدخل القيمة هنا..."
-                        className="w-full bg-slate-950 border border-slate-700 focus:border-emerald-500 text-slate-100 text-xs font-mono rounded-lg px-3 py-2 focus:outline-none transition-colors"
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                <div className="pt-2 flex items-center gap-2">
-                  <button
-                    type="submit"
-                    disabled={isRunning}
-                    className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-lg flex items-center justify-center gap-2 cursor-pointer shadow-md shadow-emerald-600/30 transition-all"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-white" />
-                    <span>إدخال وتشغيل الكود (Enter & Run) ↵</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setWaitingForInput(false); runExecution(''); }}
-                    className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white text-xs rounded-lg transition-colors cursor-pointer"
-                    title="تشغيل دون إدخال قيم"
-                  >
-                    تخطي
-                  </button>
-                </div>
-              </form>
-            ) : isRunning ? (
+            {isRunning ? (
               <div className="flex items-center gap-2 text-slate-400 animate-pulse">
                 <Sparkles className="w-4 h-4 text-indigo-400 animate-spin" />
-                <span>جاري معالجة الكود وتنفيذه داخل الحاوية المعزولة...</span>
+                <span>جاري تشغيل الكود وتنفيذه...</span>
               </div>
             ) : output || errorOutput ? (
               <div className="space-y-2">
@@ -557,29 +418,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                     <div className="p-2.5 rounded-lg bg-rose-950/40 border border-rose-900/60 text-rose-300">
                       <div className="flex items-center gap-1 text-rose-400 font-bold mb-1">
                         <AlertTriangle className="w-3.5 h-3.5" />
-                        <span>Runtime / Compiler Message:</span>
+                        <span>رسالة المترجم / الخطأ (Error Message):</span>
                       </div>
                       <pre className="whitespace-pre-wrap font-['JetBrains_Mono',monospace]">{errorOutput}</pre>
                     </div>
 
-                    {/* Helpful Arabic Guidance for EOFError */}
                     {(errorOutput.includes('EOFError') || errorOutput.includes('EOF when reading a line')) && (
-                      <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-600/40 text-amber-200 text-xs flex flex-col gap-2">
-                        <div className="flex items-center gap-2 font-bold text-amber-300">
-                          <Sparkles className="w-4 h-4 text-amber-400" />
-                          <span>تنبيه هام: الكود يحتاج لمدخلات عبر دالة input()</span>
-                        </div>
-                        <p className="text-slate-300 leading-relaxed">
-                          البرنامج توقف لأن دالة <code className="bg-amber-900/60 text-amber-200 px-1.5 py-0.5 rounded font-mono text-[11px]">input()</code> تنتظر من المستخدم إدخال بيانات، ولكن خانة المدخلات كانت فارغة.
-                        </p>
-                        <div className="flex items-center gap-2 pt-1">
-                          <button
-                            onClick={() => setShowStdin(true)}
-                            className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg transition-colors cursor-pointer"
-                          >
-                            فتح خانة المدخلات (Stdin) لكتابة البيانات
-                          </button>
-                        </div>
+                      <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-800/40 text-amber-200 text-xs">
+                        💡 هذا الكود يطلب مدخلات عبر دالة <code className="bg-amber-900/60 px-1 py-0.5 rounded font-mono">input()</code>. اضغط على زر <strong>المدخلات (Stdin)</strong> في الأعلى واكتب المدخلات ثم أعد الضغط على تشغيل.
                       </div>
                     )}
                   </div>
