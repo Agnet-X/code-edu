@@ -926,13 +926,17 @@ export const AdminCoursesView: React.FC = () => {
           </div>
 
           <div>
-            <label className="block font-bold text-slate-300 mb-1">محتوى الشرح والمادة العلمية (Rich Content / HTML):</label>
+            <label className="block font-bold text-slate-300 mb-1">محتوى الشرح والمادة العلمية:</label>
+            <p className="text-xs text-slate-500 mb-2">
+              💡 اكتب الشرح بشكل عادي مع ترك أسطر فارغة بين الفقرات. يمكنك أيضاً استخدام HTML مثل &lt;h2&gt; و &lt;p&gt; و &lt;ul&gt; للتنسيق المتقدم.
+            </p>
             <textarea
-              rows={5}
+              rows={10}
               value={lessonForm.content_rich}
               onChange={(e) => setLessonForm({ ...lessonForm, content_rich: e.target.value })}
-              className="w-full p-3 bg-slate-950 border border-slate-700 rounded-xl text-white font-mono text-xs"
-              placeholder="<h2>عنوان الفقرة</h2><p>الشرح النظري وملاحظات المدرس للطلاب...</p>"
+              className="w-full p-4 bg-slate-950 border border-slate-700 rounded-xl text-white text-sm leading-relaxed"
+              style={{ whiteSpace: 'pre-wrap' }}
+              placeholder={"الدرس الأول: مقدمة في البرمجة\n\nالبرمجة هي عملية كتابة تعليمات للكمبيوتر لتنفيذ مهام معينة.\nيمكن استخدام لغات برمجة مختلفة مثل Python و JavaScript.\n\nأهم المفاهيم:\n- المتغيرات\n- الشروط\n- الحلقات التكرارية"}
             />
           </div>
 

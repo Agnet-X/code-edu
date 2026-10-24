@@ -95,6 +95,33 @@ export const LessonViewerView: React.FC<LessonViewerProps> = ({ lessonId, onNavi
 
   const { lesson, course, module, navigation } = data;
 
+  // Convert plain text content to HTML with proper formatting
+  // This ensures line breaks and paragraphs are preserved when admin types plain text
+  const formatContentToHtml = (content: string): string => {
+    if (!content) return '<p>محتوى الدرس قيد التحديث من قبل المدرب.</p>';
+    
+    // Check if content already contains HTML tags (admin wrote HTML directly)
+    const hasHtmlTags = /<[a-z][\s\S]*>/i.test(content);
+    if (hasHtmlTags) {
+      return content;
+    }
+    
+    // Content is plain text - convert to proper HTML
+    // Split by double newlines to create paragraphs
+    const paragraphs = content.split(/\n\s*\n/);
+    
+    return paragraphs
+      .map(paragraph => {
+        // Within each paragraph, convert single newlines to <br>
+        const formattedParagraph = paragraph
+          .trim()
+          .replace(/\n/g, '<br>');
+        return formattedParagraph ? `<p>${formattedParagraph}</p>` : '';
+      })
+      .filter(p => p !== '')
+      .join('\n');
+  };
+
   // Extract YouTube ID if applicable
   const getEmbedUrl = (url: string) => {
     if (!url) return null;
@@ -242,7 +269,7 @@ export const LessonViewerView: React.FC<LessonViewerProps> = ({ lessonId, onNavi
         <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl space-y-6">
           <div
             className="prose prose-invert prose-indigo max-w-none text-slate-300 leading-loose text-sm sm:text-base space-y-4 font-['Cairo',sans-serif]"
-            dangerouslySetInnerHTML={{ __html: lesson.content_rich || '<p>محتوى الدرس قيد التحديث من قبل المدرب.</p>' }}
+            dangerouslySetInnerHTML={{ __html: formatContentToHtml(lesson.content_rich) }}
           />
 
           {/* Quick links to attached PDF/PPTX if available */}
