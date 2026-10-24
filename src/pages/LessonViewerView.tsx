@@ -99,24 +99,34 @@ export const LessonViewerView: React.FC<LessonViewerProps> = ({ lessonId, onNavi
   // This ensures line breaks and paragraphs are preserved when admin types plain text
   const formatContentToHtml = (content: string): string => {
     if (!content) return '<p>محتوى الدرس قيد التحديث من قبل المدرب.</p>';
-    
-    // Check if content already contains HTML tags (admin wrote HTML directly)
-    const hasHtmlTags = /<[a-z][\s\S]*>/i.test(content);
-    if (hasHtmlTags) {
-      return content;
+
+    // Normalize Windows line endings (\r\n) to Unix (\n)
+    const normalized = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+    // Check if content has BLOCK-level HTML tags (meaning admin wrote proper HTML)
+    // Only skip conversion if there are real structural HTML tags
+    const hasBlockHtml = /<(p|h[1-6]|div|ul|ol|li|table|blockquote|section|article|header|footer)\b/i.test(normalized);
+    if (hasBlockHtml) {
+      return normalized;
     }
-    
-    // Content is plain text - convert to proper HTML
+
+    // Content is plain text (or has only inline tags like <br>, <b>, <strong>, etc.)
+    // Remove any existing <br> tags first so we don't double them
+    const cleanText = normalized.replace(/<br\s*\/?>/gi, '\n');
+
     // Split by double newlines to create paragraphs
-    const paragraphs = content.split(/\n\s*\n/);
-    
+    const paragraphs = cleanText.split(/\n\s*\n/);
+
+    if (paragraphs.length === 1) {
+      // Single paragraph - convert all \n to <br>
+      const formatted = cleanText.trim().replace(/\n/g, '<br>');
+      return formatted ? `<p style="white-space:pre-wrap">${formatted}</p>` : '<p>محتوى الدرس قيد التحديث من قبل المدرب.</p>';
+    }
+
     return paragraphs
       .map(paragraph => {
-        // Within each paragraph, convert single newlines to <br>
-        const formattedParagraph = paragraph
-          .trim()
-          .replace(/\n/g, '<br>');
-        return formattedParagraph ? `<p>${formattedParagraph}</p>` : '';
+        const formatted = paragraph.trim().replace(/\n/g, '<br>');
+        return formatted ? `<p>${formatted}</p>` : '';
       })
       .filter(p => p !== '')
       .join('\n');
