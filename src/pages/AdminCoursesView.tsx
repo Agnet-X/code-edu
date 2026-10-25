@@ -29,6 +29,7 @@ import {
   FileArchive,
   FileSpreadsheet
 } from 'lucide-react';
+import { formatLessonContent } from '../utils/contentFormatter.ts';
 
 export const AdminCoursesView: React.FC = () => {
   const [courses, setCourses] = useState<Course[]>([]);
@@ -93,6 +94,35 @@ export const AdminCoursesView: React.FC = () => {
   const [attachmentProgress, setAttachmentProgress] = useState('');
   const [isAttachmentDragging, setIsAttachmentDragging] = useState(false);
   const attachmentDragCounter = useRef(0);
+
+  // Lesson Content editor tab & formatting helper
+  const [contentTab, setContentTab] = useState<'write' | 'preview'>('write');
+  const contentTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const insertFormatSnippet = (prefix: string, suffix: string = '', defaultVal: string = '') => {
+    const textarea = contentTextareaRef.current;
+    if (!textarea) {
+      setLessonForm(prev => ({
+        ...prev,
+        content_rich: (prev.content_rich ? prev.content_rich + '\n\n' : '') + prefix + defaultVal + suffix
+      }));
+      return;
+    }
+
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const currentText = lessonForm.content_rich || '';
+    const selectedText = currentText.substring(start, end) || defaultVal;
+    const replacement = prefix + selectedText + suffix;
+
+    const newText = currentText.substring(0, start) + replacement + currentText.substring(end);
+    setLessonForm(prev => ({ ...prev, content_rich: newText }));
+
+    setTimeout(() => {
+      textarea.focus();
+      textarea.setSelectionRange(start + prefix.length, start + prefix.length + selectedText.length);
+    }, 50);
+  };
 
   // Load courses
   const loadCourses = async () => {
@@ -925,19 +955,133 @@ export const AdminCoursesView: React.FC = () => {
             </div>
           </div>
 
-          <div>
-            <label className="block font-bold text-slate-300 mb-1">محتوى الشرح والمادة العلمية:</label>
-            <p className="text-xs text-slate-500 mb-2">
-              💡 اكتب الشرح بشكل عادي مع ترك أسطر فارغة بين الفقرات. يمكنك أيضاً استخدام HTML مثل &lt;h2&gt; و &lt;p&gt; و &lt;ul&gt; للتنسيق المتقدم.
-            </p>
-            <textarea
-              rows={10}
-              value={lessonForm.content_rich}
-              onChange={(e) => setLessonForm({ ...lessonForm, content_rich: e.target.value })}
-              className="w-full p-4 bg-slate-950 border border-slate-700 rounded-xl text-white text-sm leading-relaxed"
-              style={{ whiteSpace: 'pre-wrap' }}
-              placeholder={"الدرس الأول: مقدمة في البرمجة\n\nالبرمجة هي عملية كتابة تعليمات للكمبيوتر لتنفيذ مهام معينة.\nيمكن استخدام لغات برمجة مختلفة مثل Python و JavaScript.\n\nأهم المفاهيم:\n- المتغيرات\n- الشروط\n- الحلقات التكرارية"}
-            />
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="block font-bold text-slate-300 text-xs sm:text-sm">محتوى الشرح والمادة العلمية:</label>
+              
+              <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setContentTab('write')}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
+                    contentTab === 'write'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  ✏️ كتابة الشرح
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setContentTab('preview')}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1 ${
+                    contentTab === 'preview'
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>معاينة حية</span>
+                </button>
+              </div>
+            </div>
+
+            {contentTab === 'write' ? (
+              <div className="space-y-2">
+                {/* Formatting Toolbar */}
+                <div className="flex flex-wrap items-center gap-1.5 p-2 bg-slate-900/90 border border-slate-800 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => insertFormatSnippet('# ', '\n', 'عنوان رئيسي')}
+                    className="px-2.5 py-1 text-xs font-bold bg-slate-950 hover:bg-slate-800 text-indigo-400 hover:text-indigo-300 border border-slate-800 rounded-lg transition-all"
+                    title="إضافة عنوان رئيسي"
+                  >
+                    H1 رئيسي
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormatSnippet('## ', '\n', 'عنوان فرعي')}
+                    className="px-2.5 py-1 text-xs font-bold bg-slate-950 hover:bg-slate-800 text-indigo-400 hover:text-indigo-300 border border-slate-800 rounded-lg transition-all"
+                    title="إضافة عنوان فرعي"
+                  >
+                    H2 فرعي
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormatSnippet('**', '**', 'نص عريض')}
+                    className="px-2.5 py-1 text-xs font-bold bg-slate-950 hover:bg-slate-800 text-white border border-slate-800 rounded-lg transition-all"
+                    title="نص عريض"
+                  >
+                    B عريض
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormatSnippet('1. ', '\n2. عنصر ثاني\n3. عنصر ثالث', 'عنصر أول')}
+                    className="px-2.5 py-1 text-xs font-bold bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 rounded-lg transition-all"
+                    title="قائمة مرقمة"
+                  >
+                    1. قائمة أرقام
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormatSnippet('- ', '\n- عنصر ثاني\n- عنصر ثالث', 'عنصر أول')}
+                    className="px-2.5 py-1 text-xs font-bold bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 rounded-lg transition-all"
+                    title="قائمة نقطية"
+                  >
+                    • قائمة نقطية
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormatSnippet('> ملاحظة: ', '\n', 'اكتب الملاحظة التعليمية هنا...')}
+                    className="px-2.5 py-1 text-xs font-bold bg-slate-950 hover:bg-slate-800 text-amber-400 hover:text-amber-300 border border-slate-800 rounded-lg transition-all flex items-center gap-1"
+                    title="مربع ملاحظة مميزة"
+                  >
+                    <span>💡 ملاحظة هامة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormatSnippet('```python\n', '\n```', '# اكتب الكود هنا')}
+                    className="px-2.5 py-1 text-xs font-bold bg-slate-950 hover:bg-slate-800 text-emerald-400 hover:text-emerald-300 border border-slate-800 rounded-lg transition-all font-mono"
+                    title="كتلة كود برمجي"
+                  >
+                    {'</>'} كود
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => insertFormatSnippet('\n---\n', '', '')}
+                    className="px-2.5 py-1 text-xs font-bold bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 rounded-lg transition-all"
+                    title="خط فاصل بين الفقرات"
+                  >
+                    — خط فاصل
+                  </button>
+                </div>
+
+                <textarea
+                  ref={contentTextareaRef}
+                  rows={12}
+                  value={lessonForm.content_rich}
+                  onChange={(e) => setLessonForm({ ...lessonForm, content_rich: e.target.value })}
+                  className="w-full p-4 bg-slate-950 border border-slate-700 focus:border-indigo-500 rounded-xl text-white text-sm leading-relaxed outline-none transition-all"
+                  style={{ whiteSpace: 'pre-wrap' }}
+                  placeholder={"# الدرس الأول: مقدمة في البرمجة\n\nالبرمجة هي عملية كتابة تعليمات واضحة ينفذها الكمبيوتر.\n\n## أهم المفاهيم:\n1. الخوارزمية (Algorithm)\n2. البرنامج (Program)\n3. لغات البرمجة\n\n> ملاحظة: الترتيب المنطقي للخطوات هو أساس نجاح أي برنامج!\n\n---\n\nيمكنك استخدام الأزرار بالأعلى للتنسيق السريع، أو كتابة الشرح بحرية مع ترك سطر فارغ بين الفقرات."}
+                />
+              </div>
+            ) : (
+              /* Live Preview */
+              <div className="p-6 bg-slate-950/80 border border-slate-800 rounded-2xl min-h-[300px] max-h-[450px] overflow-y-auto space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-800 text-xs text-slate-400">
+                  <span className="flex items-center gap-1.5 text-indigo-400 font-bold">
+                    <Eye className="w-4 h-4" />
+                    <span>معاينة حية لشكل الشرح كما سيظهر للطلاب:</span>
+                  </span>
+                  <span className="text-[11px] text-slate-500">منسق تلقائياً</span>
+                </div>
+                <div
+                  className="leading-relaxed"
+                  dangerouslySetInnerHTML={{ __html: formatLessonContent(lessonForm.content_rich) }}
+                />
+              </div>
+            )}
           </div>
 
           <div>
